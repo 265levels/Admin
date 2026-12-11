@@ -220,15 +220,23 @@ function loadImagesRealtime() {
                                 </div>
                             </div>
 
-                            <div class="flex gap-3 mt-6">
-                                <button onclick="processApproval('${productId}', 'approved')" 
-                                        class="flex-1 bg-white text-black font-bold py-3 rounded-xl hover:bg-green-500 hover:text-white transition-all active:scale-95">
-                                    Approve
-                                </button>
-                                <button onclick="processApproval('${productId}', 'rejected')" 
+                           <div class="flex gap-3 mt-6">
+                                  <button onclick="processApproval('${productId}', 'approved', '${product.sellerId || ''}')" 
+                                      class="flex-1 bg-white text-black font-bold py-3 rounded-xl hover:bg-green-500 hover:text-white transition-all active:scale-95">
+                                      Approve
+                                  </button>
+                                  
+                                  <button onclick="processApproval('${productId}', 'rejected', '${product.sellerId || ''}')" 
                                         class="px-6 bg-zinc-800 text-zinc-400 font-bold py-3 rounded-xl hover:bg-red-600 hover:text-white transition-all">
-                                    Reject
-                                </button>
+                                        Reject
+                                  </button>
+                            </div>
+
+                            <div class="mt-3">
+                                <input id="approval-msg-${productId}"
+                                       type="text"
+                                       placeholder="Write message to client (reason for approval or rejection)..."
+                                       class="w-full bg-zinc-950 border border-zinc-800 focus:border-red-600 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-600 outline-none">
                             </div>
                         </div>
                     </div>
