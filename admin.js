@@ -110,6 +110,7 @@ auth.onAuthStateChanged(async (user) => {
 function startDashboard(role) {
   // Always attach listeners when dashboard starts
   loadImagesRealtime();       // <--- add this line
+  loadClientsRealtime();
   updateOverviewStats();
   loadTransactionsRealtime();
 
@@ -321,8 +322,82 @@ async function processApproval(id, decision, sellerId = "") {
 
 // --- Placeholder Functions (To be built later) ---
 
+let allClientsCache = [];
+
 function loadClientsRealtime() {
-    console.log("Clients module: Ready and waiting for code.");
+  const listContainer = document.getElementById("clients-list");
+  if (!listContainer) return;
+
+  db.collection("users").onSnapshot(
+    (snapshot) => {
+      allClientsCache = [];
+      snapshot.forEach((doc) => {
+        const data = doc.data() || {};
+        allClientsCache.push({
+          id: doc.id,
+          name: data.name || data.displayName || data.fullName || "Unnamed User",
+          email: (data.email || "").toLowerCase(),
+          phone: data.phone || data.phoneNumber || "",
+          rawEmail: data.email || ""
+        });
+      });
+
+      renderClientsList(allClientsCache);
+    },
+    (error) => {
+      console.error("Error loading clients:", error);
+      listContainer.innerHTML = `
+        <div class="p-6 bg-red-500/10 border border-red-500/20 rounded-2xl text-red-500 text-sm">
+          <strong>Error loading clients:</strong> ${error.message}
+        </div>`;
+    }
+  );
+}
+
+function renderClientsList(clients) {
+  const listContainer = document.getElementById("clients-list");
+  if (!listContainer) return;
+
+  if (!clients || clients.length === 0) {
+    listContainer.innerHTML = `
+      <div class="p-10 bg-zinc-900/30 border border-dashed border-zinc-800 rounded-3xl text-center">
+        <p class="text-zinc-500 text-lg">No clients found.</p>
+      </div>`;
+    return;
+  }
+
+  listContainer.innerHTML = clients
+    .map((client) => {
+      const initial = (client.name || client.rawEmail || "U").charAt(0).toUpperCase();
+      const safeId = encodeURIComponent(client.id);
+      const safeEmail = encodeURIComponent(client.rawEmail);
+
+      return `
+        <div class="bg-zinc-900 p-6 rounded-[2rem] border border-zinc-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 transition-all hover:border-zinc-700">
+          <div class="flex items-center gap-4">
+            <div class="w-14 h-14 bg-red-600/10 rounded-2xl flex items-center justify-center text-red-600 text-2xl font-black flex-shrink-0">
+              ${initial}
+            </div>
+            <div>
+              <h3 class="text-white font-bold text-xl">${client.name}</h3>
+              <p class="text-zinc-400 text-sm">${client.rawEmail || "No email"}</p>
+              ${client.phone ? `<p class="text-zinc-500 text-xs mt-0.5">${client.phone}</p>` : ""}
+              <div class="flex gap-2 mt-1.5">
+                <span class="text-[9px] bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded-full uppercase font-bold tracking-tighter">
+                  UID: ${client.id.substring(0, 8)}...
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <button onclick="prepareAdminMessage(decodeURIComponent('${safeId}'), decodeURIComponent('${safeEmail}'))"
+                  class="w-full md:w-auto bg-red-600 hover:bg-red-700 text-white px-8 py-4 rounded-2xl font-black transition-all active:scale-95 shadow-lg shadow-red-900/20">
+            MESSAGE CLIENT
+          </button>
+        </div>
+      `;
+    })
+    .join("");
 }
 
 function loadTransactionsRealtime() {
@@ -402,7 +477,7 @@ document.addEventListener('keydown', (e) => {
 
 
 // --- Client Search & Messaging Logic ---
-async function searchClients() {
+/*async function searchClients() {
     const searchInput = document.getElementById('client-search-input').value.trim();
     const listContainer = document.getElementById('clients-list');
     
@@ -483,6 +558,69 @@ async function searchClients() {
                 <strong>Error:</strong> ${error.message}
             </div>`;
     }
+} */
+
+async function searchClients() {
+  const searchTypeEl = document.getElementById("search-type");
+  const searchType = searchTypeEl ? searchTypeEl.value : "email";
+  const query = document.getElementById("client-search-input").value.trim().toLowerCase();
+
+  if (!query) {
+    renderClientsList(allClientsCache);
+    return;
+  }
+
+  const filtered = allClientsCache.filter((c) => {
+    if (searchType === "phone") {
+      return (c.phone || "").toLowerCase().includes(query);
+    }
+    return (c.email || "").includes(query);
+  });
+
+  if (filtered.length > 0) {
+    renderClientsList(filtered);
+    return;
+  }
+
+  // Fallback to searching sellers in products if not in users collection
+  const listContainer = document.getElementById("clients-list");
+  listContainer.innerHTML = `
+    <div class="flex flex-col items-center justify-center p-12 space-y-4">
+      <div class="w-8 h-8 border-4 border-red-600 border-t-transparent rounded-full animate-spin"></div>
+      <p class="text-zinc-500 animate-pulse font-medium">Searching sellers...</p>
+    </div>`;
+
+  try {
+    const snapshot = await db
+      .collection("products")
+      .where("sellerEmail", "==", query)
+      .get();
+
+    if (snapshot.empty) {
+      renderClientsList([]);
+      return;
+    }
+
+    const seen = new Map();
+    snapshot.forEach((doc) => {
+      const d = doc.data();
+      if (d.sellerId && !seen.has(d.sellerId)) {
+        seen.set(d.sellerId, {
+          id: d.sellerId,
+          name: d.sellerName || "Unknown Seller",
+          email: (d.sellerEmail || "").toLowerCase(),
+          rawEmail: d.sellerEmail || "",
+          phone: ""
+        });
+      }
+    });
+
+    renderClientsList(Array.from(seen.values()));
+    logActivity("Search", `Searched for client: ${query}`);
+  } catch (error) {
+    console.error("Search Error:", error);
+    showToast("Search failed: " + error.message, "error");
+  }
 }
 
 // --- Messaging System Functions ---
