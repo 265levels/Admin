@@ -324,7 +324,7 @@ async function processApproval(id, decision, sellerId = "") {
 
 let allClientsCache = [];
 
-function loadClientsRealtime() {
+/*function loadClientsRealtime() {
   const listContainer = document.getElementById("clients-list");
   if (!listContainer) return;
 
@@ -350,6 +350,67 @@ function loadClientsRealtime() {
         <div class="p-6 bg-red-500/10 border border-red-500/20 rounded-2xl text-red-500 text-sm">
           <strong>Error loading clients:</strong> ${error.message}
         </div>`;
+    }
+  );
+}*/
+
+function loadClientsRealtime() {
+  const listContainer = document.getElementById("clients-list");
+  if (!listContainer) return;
+
+  let usersMap = new Map();
+  let productSellersMap = new Map();
+
+  function syncAndRender() {
+    const merged = new Map(usersMap);
+    productSellersMap.forEach((seller, id) => {
+      if (!merged.has(id)) {
+        merged.set(id, seller);
+      }
+    });
+    allClientsCache = Array.from(merged.values());
+    renderClientsList(allClientsCache);
+  }
+
+  db.collection("users").onSnapshot(
+    (snapshot) => {
+      usersMap = new Map();
+      snapshot.forEach((doc) => {
+        const data = doc.data() || {};
+        usersMap.set(doc.id, {
+          id: doc.id,
+          name: data.name || data.displayName || data.fullName || "Unnamed User",
+          email: (data.email || "").toLowerCase(),
+          phone: data.phone || data.phoneNumber || "",
+          rawEmail: data.email || ""
+        });
+      });
+      syncAndRender();
+    },
+    (error) => {
+      console.error("Error loading users:", error);
+    }
+  );
+
+  db.collection("products").onSnapshot(
+    (snapshot) => {
+      productSellersMap = new Map();
+      snapshot.forEach((doc) => {
+        const d = doc.data() || {};
+        if (d.sellerId && !productSellersMap.has(d.sellerId)) {
+          productSellersMap.set(d.sellerId, {
+            id: d.sellerId,
+            name: d.sellerName || "Unknown Seller",
+            email: (d.sellerEmail || "").toLowerCase(),
+            rawEmail: d.sellerEmail || "",
+            phone: ""
+          });
+        }
+      });
+      syncAndRender();
+    },
+    (error) => {
+      console.error("Error loading product sellers:", error);
     }
   );
 }
