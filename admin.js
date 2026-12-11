@@ -246,7 +246,7 @@ function loadImagesRealtime() {
         });
 }
 
-async function processApproval(id, decision) {
+/* async function processApproval(id, decision) {
     try {
         let updateData = {
             status: decision,
@@ -268,6 +268,51 @@ async function processApproval(id, decision) {
         
         logActivity("Product Approval", `Status: ${decision} | ID: ${id}`);
         
+    } catch (error) {
+        console.error("Approval Error:", error);
+        showToast("Error updating product: " + error.message, "error");
+    }
+} */
+
+async function processApproval(id, decision, sellerId = "") {
+    try {
+        const msgInput = document.getElementById(`approval-msg-${id}`);
+        const note = msgInput ? msgInput.value.trim() : "";
+
+        let updateData = {
+            status: decision,
+            approvedAt: firebase.firestore.FieldValue.serverTimestamp()
+        };
+
+        let tCode = null;
+        if (decision === 'approved') {
+            tCode = generateTransitCode();
+            updateData.transitCode = tCode;
+            showToast(`Item is now live! Code: ${tCode}`, "success");
+        } else {
+            showToast(`Item rejected`, "success");
+        }
+
+        await db.collection("products").doc(id).update(updateData);
+
+        if (sellerId) {
+            const baseText = decision === 'approved'
+                ? `Your product was approved. Transit Code: ${tCode}`
+                : `Your product was rejected.`;
+            const content = note ? `${baseText} - ${note}` : baseText;
+
+            await db.collection("messages").add({
+                senderId: "admin",
+                recipientId: sellerId,
+                content,
+                timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+                status: "unread",
+                type: decision === 'approved' ? "product_approved" : "product_rejected"
+            });
+        }
+
+        if (msgInput) msgInput.value = "";
+        logActivity("Product Approval", `Status: ${decision} | ID: ${id}`);
     } catch (error) {
         console.error("Approval Error:", error);
         showToast("Error updating product: " + error.message, "error");
