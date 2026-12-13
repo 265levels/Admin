@@ -4,14 +4,13 @@
 
 // --- Helper Function: Generate Unique Transit Code ---
 function generateTransitCode() {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; 
-    let result = 'LVL-';
-    for (let i = 0; i < 6; i++) {
-        result += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return result;
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let result = 'LVL-';
+  for (let i = 0; i < 6; i++) {
+    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return result;
 }
-
 
 // --- Firebase Configuration ---
 const firebaseConfig = {
@@ -31,8 +30,121 @@ const auth = firebase.auth();
 const LIVE_BACKEND_URL = "https://heroic-presence-production-f070.up.railway.app";
 const EXCLUDE_ADMINS_FROM_CLIENTS = false; // Set to true to hide admin accounts
 
+// --- Utility Functions ---
+function showToast(message, type = "info") {
+  const container = document.getElementById("toast-container");
+  const toast = document.createElement("div");
+  toast.className = `toast-${type} px-6 py-4 rounded-2xl shadow-2xl text-sm font-medium`;
+  toast.textContent = message;
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.style.transition = "all 0.3s ease";
+    toast.style.opacity = "0";
+    toast.style.transform = "translateY(20px)";
+    setTimeout(() => toast.remove(), 300);
+  }, 4000);
+}
+
+async function logActivity(action, details) {
+  try {
+    await db.collection("adminLogs").add({
+      action,
+      details,
+      adminEmail: auth.currentUser?.email || "unknown",
+      timestamp: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  } catch (e) {
+    console.warn("Failed to log activity:", e);
+  }
+}
+
+// --- Authentication ---
+async function login() {
+  const provider = new firebase.auth.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  try {
+    await auth.signInWithPopup(provider);
+  } catch (error) {
+    console.error("Login Error:", error);
+    showToast("Login failed: " + error.message, "error");
+  }
+}
+
+function logout() {
+  if (confirm("Are you sure you want to logout?")) {
+    auth.signOut().then(() => {
+      showToast("Logged out successfully", "info");
+      location.reload();
+    });
+  }
+}
+
+// --- Auth State Listener ---
+auth.onAuthStateChanged(async (user) => {
+  const overlay = document.getElementById("login-overlay");
+  const errorMsg = document.getElementById("login-error");
+  const userDisplay = document.getElementById("current-user");
+
+  if (user) {
+    const adminDoc = await db.collection("admins").doc(user.uid).get();
+    if (adminDoc.exists) {
+      overlay.classList.add("hidden");
+      userDisplay.textContent = user.displayName || user.email;
+      logActivity("Admin Login", user.email);
+      startDashboard(adminDoc.data().role);
+    } else {
+      await auth.signOut();
+      errorMsg.classList.remove("hidden");
+      errorMsg.textContent = `Access Denied: ${user.email} is not authorized.`;
+    }
+  } else {
+    overlay.classList.remove("hidden");
+  }
+});
+
+// --- Dashboard Initialization ---
+function startDashboard(role) {
+  loadImagesRealtime();
+  loadClientsRealtime();
+  updateOverviewStats();
+  loadTransactionsRealtime();
+
+  if (role === "superadmin") {
+    // superadmin-specific features
+  }
+}
+
+// --- Tab Navigation ---
+function switchTab(tabId) {
+  document.querySelectorAll(".tab-content").forEach((tab) => {
+    tab.classList.add("hidden");
+  });
+  const activeTab = document.getElementById(tabId);
+  if (activeTab) activeTab.classList.remove("hidden");
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    const isActive = btn.getAttribute("onclick").includes(tabId);
+    btn.classList.toggle("active", isActive);
+  });
+}
+
+// --- Mobile Sidebar Toggle ---
+function toggleMenu() {
+  const sidebar = document.getElementById("sidebar");
+  if (sidebar) sidebar.classList.toggle("hidden");
+}
+
+// --- Clients Loading & Merge ---
 async function fetchAuthUsersLive() {
-  const currentUser = auth.currentUser;
+  const currentUser =
+    auth.currentUser ||
+    (await new Promise((resolve) => {
+      const unsub = auth.onAuthStateChanged((user) => {
+        unsub();
+        resolve(user);
+      });
+    }));
+
   if (!currentUser) return [];
 
   const token = await currentUser.getIdToken();
