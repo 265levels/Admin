@@ -321,11 +321,11 @@ function renderClientsList(clients) {
 // --- Utility Functions ---
 function showToast(message, type = "info") {
   const container = document.getElementById("toast-container");
-  
+
   const toast = document.createElement("div");
   toast.className = `toast-${type} px-6 py-4 rounded-2xl shadow-2xl text-sm font-medium`;
   toast.textContent = message;
-  
+
   container.appendChild(toast);
 
   setTimeout(() => {
@@ -399,7 +399,7 @@ auth.onAuthStateChanged(async (user) => {
 // --- Dashboard Initialization ---
 function startDashboard(role) {
   // Always attach listeners when dashboard starts
-  loadImagesRealtime();       // <--- add this line
+  loadImagesRealtime();
   loadClientsRealtime();
   updateOverviewStats();
   loadTransactionsRealtime();
@@ -412,15 +412,15 @@ function startDashboard(role) {
 
 // --- Tab Navigation ---
 function switchTab(tabId) {
-  document.querySelectorAll(".tab-content").forEach(tab => {
+  document.querySelectorAll(".tab-content").forEach((tab) => {
     tab.classList.add("hidden");
   });
-  
+
   const activeTab = document.getElementById(tabId);
   if (activeTab) activeTab.classList.remove("hidden");
 
   // Update active button styling
-  document.querySelectorAll(".tab-btn").forEach(btn => {
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
     // This checks if the button's onclick contains the tabId string
     const isActive = btn.getAttribute("onclick").includes(tabId);
     btn.classList.toggle("active", isActive);
@@ -430,7 +430,7 @@ function switchTab(tabId) {
 // --- Mobile Sidebar Toggle ---
 function toggleMenu() {
   const sidebar = document.getElementById("sidebar");
-  
+
   // This toggles the 'hidden' class that Tailwind uses
   if (sidebar.classList.contains("hidden")) {
     sidebar.classList.remove("hidden");
@@ -443,290 +443,152 @@ function toggleMenu() {
 }
 
 // Close sidebar automatically when a tab is clicked (for mobile UX)
-document.querySelectorAll('.tab-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
     if (window.innerWidth < 1024) { // 1024px is the 'lg' breakpoint in Tailwind
       document.getElementById("sidebar").classList.add("hidden");
     }
   });
 });
 
-
 // --- Image Approval Logic ---
 
 function loadImagesRealtime() {
-    db.collection("products")
-        .where("status", "==", "pending")
-        .onSnapshot((snapshot) => {
-            const queueContainer = document.getElementById('image-queue');
-            const counter = document.getElementById('counter-pending-images');
-            
-            if (counter) counter.innerText = snapshot.size;
-            if (!queueContainer) return;
-            queueContainer.innerHTML = "";
+  db.collection("products")
+    .where("status", "==", "pending")
+    .onSnapshot((snapshot) => {
+      const queueContainer = document.getElementById("image-queue");
+      const counter = document.getElementById("counter-pending-images");
 
-            if (snapshot.empty) {
-                queueContainer.innerHTML = `
-                    <div class="text-center py-20 bg-zinc-900/50 rounded-3xl border border-dashed border-zinc-800">
-                        <p class="text-zinc-500">No images pending approval.</p>
-                    </div>`;
-                return;
-            }
+      if (counter) counter.innerText = snapshot.size;
+      if (!queueContainer) return;
+      queueContainer.innerHTML = "";
 
-            snapshot.forEach((doc) => {
-                const product = doc.data();
-                const productId = doc.id;
-                const images = product.images || [];
-                // This prepares the image array to be passed safely into the HTML
-                const imagesJson = JSON.stringify(images).replace(/"/g, '&quot;');
-
-                const card = `
-                    <div class="bg-zinc-900 border border-zinc-800 rounded-3xl overflow-hidden flex flex-col md:flex-row gap-6 p-6 hover:border-zinc-700 transition-colors group">
-                        <div class="w-full md:w-64 h-64 flex-shrink-0 relative cursor-zoom-in overflow-hidden rounded-2xl" 
-                             onclick="openAdminSlideshow(${imagesJson})">
-                            <img src="${images[0] || 'placeholder.jpg'}" 
-                                 class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" alt="Product">
-                            <div class="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                                <span class="bg-white/10 backdrop-blur-md px-4 py-2 rounded-full text-xs font-bold border border-white/20">VIEW ${images.length} PHOTOS</span>
-                            </div>
-                        </div>
-
-                        <div class="flex-1 flex flex-col justify-between">
-                            <div>
-                                <div class="flex justify-between items-start mb-2">
-                                    <h3 class="text-xl font-bold text-white">${product.title}</h3>
-                                    <span class="bg-red-500/10 text-red-500 text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-widest">Pending</span>
-                                </div>
-                                <p class="text-zinc-400 text-sm line-clamp-2 mb-4">${product.description}</p>
-                                
-                                <div class="grid grid-cols-2 gap-4 text-xs">
-                                    <div class="bg-zinc-950/50 p-3 rounded-xl border border-zinc-800">
-                                        <p class="text-zinc-500 uppercase font-bold text-[9px]">Price</p>
-                                        <p class="text-white font-mono text-sm">MWK ${Number(product.price).toLocaleString()}</p>
-                                    </div>
-                                    <div class="bg-zinc-950/50 p-3 rounded-xl border border-zinc-800">
-                                        <p class="text-zinc-500 uppercase font-bold text-[9px]">Seller</p>
-                                        <p class="text-white text-sm">${product.sellerName || 'Anonymous'}</p>
-                                    </div>
-                                </div>
-                            </div>
-
-                           <div class="flex gap-3 mt-6">
-                                  <button onclick="processApproval('${productId}', 'approved', '${product.sellerId || ''}')" 
-                                      class="flex-1 bg-white text-black font-bold py-3 rounded-xl hover:bg-green-500 hover:text-white transition-all active:scale-95">
-                                      Approve
-                                  </button>
-                                  
-                                  <button onclick="processApproval('${productId}', 'rejected', '${product.sellerId || ''}')" 
-                                        class="px-6 bg-zinc-800 text-zinc-400 font-bold py-3 rounded-xl hover:bg-red-600 hover:text-white transition-all">
-                                        Reject
-                                  </button>
-                            </div>
-
-                            <div class="mt-3">
-                                <input id="approval-msg-${productId}"
-                                       type="text"
-                                       placeholder="Write message to client (reason for approval or rejection)..."
-                                       class="w-full bg-zinc-950 border border-zinc-800 focus:border-red-600 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-600 outline-none">
-                            </div>
-                        </div>
-                    </div>
-                `;
-                queueContainer.innerHTML += card;
-            });
-        });
-}
-
-/* async function processApproval(id, decision) {
-    try {
-        let updateData = {
-            status: decision,
-            approvedAt: firebase.firestore.FieldValue.serverTimestamp()
-        };
-
-        // If approving, generate and attach the Transit Code
-        if (decision === 'approved') {
-            const tCode = generateTransitCode();
-            updateData.transitCode = tCode;
-            
-            // Show the code in the toast so you can see it immediately
-            showToast(`Item is now live! Code: ${tCode}`, "success");
-        } else {
-            showToast(`Item rejected`, "success");
-        }
-
-        await db.collection("products").doc(id).update(updateData);
-        
-        logActivity("Product Approval", `Status: ${decision} | ID: ${id}`);
-        
-    } catch (error) {
-        console.error("Approval Error:", error);
-        showToast("Error updating product: " + error.message, "error");
-    }
-} */
-
-async function processApproval(id, decision, sellerId = "") {
-    try {
-        const msgInput = document.getElementById(`approval-msg-${id}`);
-        const note = msgInput ? msgInput.value.trim() : "";
-
-        let updateData = {
-            status: decision,
-            approvedAt: firebase.firestore.FieldValue.serverTimestamp()
-        };
-
-        let tCode = null;
-        if (decision === 'approved') {
-            tCode = generateTransitCode();
-            updateData.transitCode = tCode;
-            showToast(`Item is now live! Code: ${tCode}`, "success");
-        } else {
-            showToast(`Item rejected`, "success");
-        }
-
-        await db.collection("products").doc(id).update(updateData);
-
-        if (sellerId) {
-            const baseText = decision === 'approved'
-                ? `Your product was approved. Transit Code: ${tCode}`
-                : `Your product was rejected.`;
-            const content = note ? `${baseText} - ${note}` : baseText;
-
-            await db.collection("messages").add({
-                senderId: "admin",
-                recipientId: sellerId,
-                content,
-                timestamp: firebase.firestore.FieldValue.serverTimestamp(),
-                status: "unread",
-                type: decision === 'approved' ? "product_approved" : "product_rejected"
-            });
-        }
-
-        if (msgInput) msgInput.value = "";
-        logActivity("Product Approval", `Status: ${decision} | ID: ${id}`);
-    } catch (error) {
-        console.error("Approval Error:", error);
-        showToast("Error updating product: " + error.message, "error");
-    }
-}
-
-// --- Placeholder Functions (To be built later) ---
-
-let allClientsCache = [];
-
-function loadClientsRealtime() {
-  const listContainer = document.getElementById("clients-list");
-  if (!listContainer) return;
-
-  let usersMap = new Map();
-  let productSellersMap = new Map();
-
-  function syncAndRender() {
-    const merged = new Map(usersMap);
-    productSellersMap.forEach((seller, id) => {
-      if (!merged.has(id)) {
-        merged.set(id, seller);
+      if (snapshot.empty) {
+        queueContainer.innerHTML = `
+          <div class="text-center py-20 bg-zinc-900/50 rounded-3xl border border-dashed border-zinc-800">
+            <p class="text-zinc-500">No images pending approval.</p>
+          </div>`;
+        return;
       }
-    });
-    allClientsCache = Array.from(merged.values());
-    renderClientsList(allClientsCache);
-  }
 
-  db.collection("users").onSnapshot(
-    (snapshot) => {
-      usersMap = new Map();
       snapshot.forEach((doc) => {
-        const data = doc.data() || {};
-        usersMap.set(doc.id, {
-          id: doc.id,
-          name: data.name || data.displayName || data.fullName || "Unnamed User",
-          email: (data.email || "").toLowerCase(),
-          phone: data.phone || data.phoneNumber || "",
-          rawEmail: data.email || ""
-        });
-      });
-      syncAndRender();
-    },
-    (error) => {
-      console.error("Error loading users:", error);
-    }
-  );
+        const product = doc.data();
+        const productId = doc.id;
+        const images = product.images || [];
+        // This prepares the image array to be passed safely into the HTML
+        const imagesJson = JSON.stringify(images).replace(/"/g, "&quot;");
 
-  db.collection("products").onSnapshot(
-    (snapshot) => {
-      productSellersMap = new Map();
-      snapshot.forEach((doc) => {
-        const d = doc.data() || {};
-        if (d.sellerId && !productSellersMap.has(d.sellerId)) {
-          productSellersMap.set(d.sellerId, {
-            id: d.sellerId,
-            name: d.sellerName || "Unknown Seller",
-            email: (d.sellerEmail || "").toLowerCase(),
-            rawEmail: d.sellerEmail || "",
-            phone: ""
-          });
-        }
-      });
-      syncAndRender();
-    },
-    (error) => {
-      console.error("Error loading product sellers:", error);
-    }
-  );
-}
-
-function renderClientsList(clients) {
-  const listContainer = document.getElementById("clients-list");
-  if (!listContainer) return;
-
-  if (!clients || clients.length === 0) {
-    listContainer.innerHTML = `
-      <div class="p-10 bg-zinc-900/30 border border-dashed border-zinc-800 rounded-3xl text-center">
-        <p class="text-zinc-500 text-lg">No clients found.</p>
-      </div>`;
-    return;
-  }
-
-  listContainer.innerHTML = clients
-    .map((client) => {
-      const initial = (client.name || client.rawEmail || "U").charAt(0).toUpperCase();
-      const safeId = encodeURIComponent(client.id);
-      const safeEmail = encodeURIComponent(client.rawEmail);
-
-      return `
-        <div class="bg-zinc-900 p-6 rounded-[2rem] border border-zinc-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 transition-all hover:border-zinc-700">
-          <div class="flex items-center gap-4">
-            <div class="w-14 h-14 bg-red-600/10 rounded-2xl flex items-center justify-center text-red-600 text-2xl font-black flex-shrink-0">
-              ${initial}
+        const card = `
+          <div class="bg-zinc-900 border border-zinc-800 rounded-3xl overflow-hidden flex flex-col md:flex-row gap-6 p-6 hover:border-zinc-700 transition-colors group">
+            <div class="w-full md:w-64 h-64 flex-shrink-0 relative cursor-zoom-in overflow-hidden rounded-2xl"
+                 onclick="openAdminSlideshow(${imagesJson})">
+              <img src="${images[0] || "placeholder.jpg"}"
+                   class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" alt="Product">
+              <div class="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                <span class="bg-white/10 backdrop-blur-md px-4 py-2 rounded-full text-xs font-bold border border-white/20">VIEW ${images.length} PHOTOS</span>
+              </div>
             </div>
-            <div>
-              <h3 class="text-white font-bold text-xl">${client.name}</h3>
-              <p class="text-zinc-400 text-sm">${client.rawEmail || "No email"}</p>
-              ${client.phone ? `<p class="text-zinc-500 text-xs mt-0.5">${client.phone}</p>` : ""}
-              <div class="flex gap-2 mt-1.5">
-                <span class="text-[9px] bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded-full uppercase font-bold tracking-tighter">
-                  UID: ${client.id.substring(0, 8)}...
-                </span>
+
+            <div class="flex-1 flex flex-col justify-between">
+              <div>
+                <div class="flex justify-between items-start mb-2">
+                  <h3 class="text-xl font-bold text-white">${product.title}</h3>
+                  <span class="bg-red-500/10 text-red-500 text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-widest">Pending</span>
+                </div>
+                <p class="text-zinc-400 text-sm line-clamp-2 mb-4">${product.description}</p>
+
+                <div class="grid grid-cols-2 gap-4 text-xs">
+                  <div class="bg-zinc-950/50 p-3 rounded-xl border border-zinc-800">
+                    <p class="text-zinc-500 uppercase font-bold text-[9px]">Price</p>
+                    <p class="text-white font-mono text-sm">MWK ${Number(product.price).toLocaleString()}</p>
+                  </div>
+                  <div class="bg-zinc-950/50 p-3 rounded-xl border border-zinc-800">
+                    <p class="text-zinc-500 uppercase font-bold text-[9px]">Seller</p>
+                    <p class="text-white text-sm">${product.sellerName || "Anonymous"}</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex gap-3 mt-6">
+                <button onclick="processApproval('${productId}', 'approved', '${product.sellerId || ""}')"
+                        class="flex-1 bg-white text-black font-bold py-3 rounded-xl hover:bg-green-500 hover:text-white transition-all active:scale-95">
+                  Approve
+                </button>
+
+                <button onclick="processApproval('${productId}', 'rejected', '${product.sellerId || ""}')"
+                        class="px-6 bg-zinc-800 text-zinc-400 font-bold py-3 rounded-xl hover:bg-red-600 hover:text-white transition-all">
+                  Reject
+                </button>
+              </div>
+
+              <div class="mt-3">
+                <input id="approval-msg-${productId}"
+                       type="text"
+                       placeholder="Write message to client (reason for approval or rejection)..."
+                       class="w-full bg-zinc-950 border border-zinc-800 focus:border-red-600 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-600 outline-none">
               </div>
             </div>
           </div>
-
-          <button onclick="prepareAdminMessage(decodeURIComponent('${safeId}'), decodeURIComponent('${safeEmail}'))"
-                  class="w-full md:w-auto bg-red-600 hover:bg-red-700 text-white px-8 py-4 rounded-2xl font-black transition-all active:scale-95 shadow-lg shadow-red-900/20">
-            MESSAGE CLIENT
-          </button>
-        </div>
-      `;
-    })
-    .join("");
+        `;
+        queueContainer.innerHTML += card;
+      });
+    });
 }
 
+async function processApproval(id, decision, sellerId = "") {
+  try {
+    const msgInput = document.getElementById(`approval-msg-${id}`);
+    const note = msgInput ? msgInput.value.trim() : "";
+
+    let updateData = {
+      status: decision,
+      approvedAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+
+    let tCode = null;
+    if (decision === "approved") {
+      tCode = generateTransitCode();
+      updateData.transitCode = tCode;
+      showToast(`Item is now live! Code: ${tCode}`, "success");
+    } else {
+      showToast("Item rejected", "success");
+    }
+
+    await db.collection("products").doc(id).update(updateData);
+
+    if (sellerId) {
+      const baseText = decision === "approved"
+        ? `Your product was approved. Transit Code: ${tCode}`
+        : "Your product was rejected.";
+      const content = note ? `${baseText} - ${note}` : baseText;
+
+      await db.collection("messages").add({
+        senderId: "admin",
+        recipientId: sellerId,
+        content,
+        timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+        status: "unread",
+        type: decision === "approved" ? "product_approved" : "product_rejected"
+      });
+    }
+
+    if (msgInput) msgInput.value = "";
+    logActivity("Product Approval", `Status: ${decision} | ID: ${id}`);
+  } catch (error) {
+    console.error("Approval Error:", error);
+    showToast("Error updating product: " + error.message, "error");
+  }
+}
+
+let allClientsCache = [];
+
 function loadTransactionsRealtime() {
-    console.log("Transactions module: Ready and waiting for code.");
+  console.log("Transactions module: Ready and waiting for code.");
 }
 
 function updateOverviewStats() {
-    console.log("Overview Stats: Ready and waiting for code.");
+  console.log("Overview Stats: Ready and waiting for code.");
 }
 
 // The Slideshow Logic
@@ -735,67 +597,66 @@ let adminCurrentSlide = 0;
 let adminSlides = [];
 
 function openAdminSlideshow(images) {
-    if (!images || images.length === 0) return;
-    adminSlides = images;
-    adminCurrentSlide = 0;
-    
-    let modal = document.getElementById('admin-slideshow-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'admin-slideshow-modal';
-        // z-[999] ensures it stays above the sidebar and header
-        modal.className = 'fixed inset-0 bg-black/98 z-[999] hidden flex items-center justify-center p-4 backdrop-blur-xl';
-        document.body.appendChild(modal);
-    }
+  if (!images || images.length === 0) return;
+  adminSlides = images;
+  adminCurrentSlide = 0;
 
-    modal.classList.remove('hidden');
-    modal.style.display = 'flex'; // Ensure flex display is active
-    document.body.style.overflow = 'hidden'; // Stop background from scrolling
-    renderAdminSlide();
+  let modal = document.getElementById("admin-slideshow-modal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "admin-slideshow-modal";
+    // z-[999] ensures it stays above the sidebar and header
+    modal.className = "fixed inset-0 bg-black/98 z-[999] hidden flex items-center justify-center p-4 backdrop-blur-xl";
+    document.body.appendChild(modal);
+  }
+
+  modal.classList.remove("hidden");
+  modal.style.display = "flex"; // Ensure flex display is active
+  document.body.style.overflow = "hidden"; // Stop background from scrolling
+  renderAdminSlide();
 }
 
 function renderAdminSlide() {
-    const modal = document.getElementById('admin-slideshow-modal');
-    modal.innerHTML = `
-        <button onclick="closeAdminSlideshow()" class="absolute top-6 right-6 text-zinc-500 hover:text-white text-5xl z-[1000] transition-colors cursor-pointer p-4">
-            &times;
-        </button>
-        
-        <div class="relative w-full max-w-5xl h-[85vh] flex items-center justify-center">
-            <img src="${adminSlides[adminCurrentSlide]}" class="max-w-full max-h-full object-contain rounded-lg shadow-2xl border border-zinc-800">
-            
-            ${adminSlides.length > 1 ? `
-                <button onclick="changeAdminSlide(-1)" class="absolute left-4 bg-white/5 hover:bg-white/10 w-14 h-14 rounded-full flex items-center justify-center text-white transition-all cursor-pointer">❮</button>
-                <button onclick="changeAdminSlide(1)" class="absolute right-4 bg-white/5 hover:bg-white/10 w-14 h-14 rounded-full flex items-center justify-center text-white transition-all cursor-pointer">❯</button>
-                
-                <div class="absolute -bottom-10 left-1/2 -translate-x-1/2 text-zinc-500 font-mono text-sm">
-                    ${adminCurrentSlide + 1} / ${adminSlides.length}
-                </div>
-            ` : ''}
+  const modal = document.getElementById("admin-slideshow-modal");
+  modal.innerHTML = `
+    <button onclick="closeAdminSlideshow()" class="absolute top-6 right-6 text-zinc-500 hover:text-white text-5xl z-[1000] transition-colors cursor-pointer p-4">
+      &times;
+    </button>
+
+    <div class="relative w-full max-w-5xl h-[85vh] flex items-center justify-center">
+      <img src="${adminSlides[adminCurrentSlide]}" class="max-w-full max-h-full object-contain rounded-lg shadow-2xl border border-zinc-800">
+
+      ${adminSlides.length > 1 ? `
+        <button onclick="changeAdminSlide(-1)" class="absolute left-4 bg-white/5 hover:bg-white/10 w-14 h-14 rounded-full flex items-center justify-center text-white transition-all cursor-pointer">❮</button>
+        <button onclick="changeAdminSlide(1)" class="absolute right-4 bg-white/5 hover:bg-white/10 w-14 h-14 rounded-full flex items-center justify-center text-white transition-all cursor-pointer">❯</button>
+
+        <div class="absolute -bottom-10 left-1/2 -translate-x-1/2 text-zinc-500 font-mono text-sm">
+          ${adminCurrentSlide + 1} / ${adminSlides.length}
         </div>
-    `;
+      ` : ""}
+    </div>
+  `;
 }
 
 function changeAdminSlide(dir) {
-    adminCurrentSlide = (adminCurrentSlide + dir + adminSlides.length) % adminSlides.length;
-    renderAdminSlide();
+  adminCurrentSlide = (adminCurrentSlide + dir + adminSlides.length) % adminSlides.length;
+  renderAdminSlide();
 }
 
 // THE FIX: Explicitly hide and reset display
 function closeAdminSlideshow() {
-    const modal = document.getElementById('admin-slideshow-modal');
-    if (modal) {
-        modal.classList.add('hidden');
-        modal.style.display = 'none';
-        document.body.style.overflow = 'auto'; // Re-enable scrolling
-    }
+  const modal = document.getElementById("admin-slideshow-modal");
+  if (modal) {
+    modal.classList.add("hidden");
+    modal.style.display = "none";
+    document.body.style.overflow = "auto"; // Re-enable scrolling
+  }
 }
 
 // Optional: Exit on Escape key
-document.addEventListener('keydown', (e) => {
-    if (e.key === "Escape") closeAdminSlideshow();
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeAdminSlideshow();
 });
-
 
 // --- Client Search & Messaging Logic ---
 
@@ -865,132 +726,63 @@ async function searchClients() {
 // --- Messaging System Functions ---
 
 function prepareAdminMessage(userId, userEmail) {
-    // 1. Switch the admin tab to the 'messages' section
-    switchTab('messages'); 
+  // 1. Move the UI to the Messages tab
+  switchTab("messages");
 
-    // 2. Clear the messages area and show the custom compose form
-    const messageArea = document.getElementById('messages');
-    messageArea.innerHTML = `
-        <div class="max-w-3xl animate-fadeIn">
-            <h2 class="text-4xl font-bold mb-2">Compose Message</h2>
-            <p class="text-zinc-500 mb-10">Contacting Seller: <span class="text-white font-mono bg-zinc-800 px-3 py-1 rounded-lg ml-2">${userEmail}</span></p>
+  // 2. Build the message interface inside the messages container
+  const container = document.getElementById("messages");
+  container.innerHTML = `
+    <div class="max-w-2xl animate-fadeIn">
+      <div class="flex items-center gap-4 mb-8">
+        <button onclick="switchTab('clients')" class="text-zinc-500 hover:text-white transition-colors">← Back</button>
+        <h2 class="text-3xl font-bold">Message Seller</h2>
+      </div>
 
-            <div class="bg-zinc-900 p-8 rounded-[40px] border border-zinc-800 shadow-2xl">
-                <label class="block text-zinc-500 text-xs font-bold uppercase tracking-widest mb-4">Message Content</label>
-                <textarea id="admin-text-content" 
-                          class="w-full bg-zinc-800 border-none rounded-3xl p-6 text-white placeholder-zinc-600 focus:ring-2 focus:ring-red-600 min-h-[250px] outline-none transition-all"
-                          placeholder="Type your message to the seller here..."></textarea>
-                
-                <div class="flex gap-4 mt-8">
-                    <button onclick="sendFinalMessage('${userId}')" 
-                            class="flex-[2] bg-white text-black font-black py-5 rounded-2xl hover:bg-red-600 hover:text-white transition-all flex justify-center items-center gap-3 active:scale-95">
-                        <i class="fa-solid fa-paper-plane"></i>
-                        SEND MESSAGE
-                    </button>
-                    <button onclick="switchTab('clients')" 
-                            class="flex-1 bg-zinc-800 text-zinc-400 font-bold py-5 rounded-2xl hover:bg-zinc-700 transition-all">
-                        Cancel
-                    </button>
-                </div>
-            </div>
-        </div>
-    `;
-}
+      <div class="bg-zinc-900 p-8 rounded-[32px] border border-zinc-800 shadow-2xl">
+        <p class="text-zinc-500 text-xs font-bold uppercase tracking-widest mb-2">Recipient</p>
+        <p class="text-white font-mono mb-6">${escapeHtml(userEmail)}</p>
 
-async function sendFinalMessage(recipientId) {
-    const content = document.getElementById('admin-text-content').value.trim();
-    
-    if (!content) {
-        showToast("Message cannot be empty", "error");
-        return;
-    }
+        <label class="block text-zinc-500 text-xs font-bold uppercase tracking-widest mb-2">Message Body</label>
+        <textarea id="admin-msg-content"
+                  class="w-full bg-zinc-800 border-none rounded-2xl p-4 text-white placeholder-zinc-600 focus:ring-2 focus:ring-red-600 min-h-[200px] outline-none transition-all"
+                  placeholder="Type instructions or feedback for the seller..."></textarea>
 
-    try {
-        // Log the attempt
-        logActivity("Admin Message Sent", `To: ${recipientId}`);
-
-        // Save the message to Firestore
-        await db.collection("messages").add({
-            senderId: "admin",
-            recipientId: recipientId,
-            message: content,
-            timestamp: firebase.firestore.FieldValue.serverTimestamp(),
-            status: "unread",
-            type: "admin_notification"
-        });
-
-        showToast("Message successfully sent to seller", "success");
-        
-        // Reset the messages tab to a clean state
-        document.getElementById('messages').innerHTML = `
-            <h2 class="text-3xl font-bold mb-6">Messages</h2>
-            <div class="bg-green-500/10 border border-green-500/20 p-6 rounded-3xl text-green-500">
-                Message sent successfully. Use the Clients tab to contact another seller.
-            </div>
-        `;
-    } catch (error) {
-        console.error("Messaging Error:", error);
-        showToast("Failed to send message: " + error.message, "error");
-    }
-}
-
-function prepareAdminMessage(userId, userEmail) {
-    // 1. Move the UI to the Messages tab
-    switchTab('messages'); 
-
-    // 2. Build the message interface inside the messages container
-    const container = document.getElementById('messages');
-    container.innerHTML = `
-        <div class="max-w-2xl animate-fadeIn">
-            <div class="flex items-center gap-4 mb-8">
-                <button onclick="switchTab('clients')" class="text-zinc-500 hover:text-white transition-colors">← Back</button>
-                <h2 class="text-3xl font-bold">Message Seller</h2>
-            </div>
-
-            <div class="bg-zinc-900 p-8 rounded-[32px] border border-zinc-800 shadow-2xl">
-                <p class="text-zinc-500 text-xs font-bold uppercase tracking-widest mb-2">Recipient</p>
-                <p class="text-white font-mono mb-6">${userEmail}</p>
-
-                <label class="block text-zinc-500 text-xs font-bold uppercase tracking-widest mb-2">Message Body</label>
-                <textarea id="admin-msg-content" 
-                          class="w-full bg-zinc-800 border-none rounded-2xl p-4 text-white placeholder-zinc-600 focus:ring-2 focus:ring-red-600 min-h-[200px] outline-none transition-all"
-                          placeholder="Type instructions or feedback for the seller..."></textarea>
-                
-                <button onclick="sendAdminMessageToUser('${userId}')" 
-                        class="w-full mt-6 bg-white text-black font-black py-4 rounded-xl hover:bg-red-600 hover:text-white transition-all">
-                    SEND NOTIFICATION
-                </button>
-            </div>
-        </div>
-    `;
+        <button type="button"
+                data-recipient-id="${escapeHtml(userId)}"
+                onclick="sendAdminMessageToUser(this.dataset.recipientId)"
+                class="w-full mt-6 bg-white text-black font-black py-4 rounded-xl hover:bg-red-600 hover:text-white transition-all">
+          SEND NOTIFICATION
+        </button>
+      </div>
+    </div>
+  `;
 }
 
 async function sendAdminMessageToUser(recipientId) {
-    const text = document.getElementById('admin-msg-content').value.trim();
-    
-    if (!text) return showToast("Please type a message", "error");
+  const text = document.getElementById("admin-msg-content").value.trim();
 
-    try {
-        await db.collection("messages").add({
-            senderId: "admin",
-            recipientId: recipientId,
-            content: text,
-            timestamp: firebase.firestore.FieldValue.serverTimestamp(),
-            status: "unread",
-            type: "admin_alert"
-        });
+  if (!text) return showToast("Please type a message", "error");
 
-        showToast("Message sent to seller!", "success");
-        logActivity("Sent Message", `To User: ${recipientId}`);
+  try {
+    await db.collection("messages").add({
+      senderId: "admin",
+      recipientId: recipientId,
+      content: text,
+      timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+      status: "unread",
+      type: "admin_alert"
+    });
 
-        // Reset the message tab view
-        document.getElementById('messages').innerHTML = `
-            <h2 class="text-3xl font-bold mb-6">Messages</h2>
-            <div class="p-10 bg-zinc-900/50 border border-dashed border-zinc-800 rounded-3xl text-center">
-                <p class="text-zinc-500">Your message has been delivered successfully.</p>
-            </div>`;
-            
-    } catch (e) {
-        showToast("Failed to send", "error");
-    }
+    showToast("Message sent to seller!", "success");
+    logActivity("Sent Message", `To User: ${recipientId}`);
+
+    // Reset the message tab view
+    document.getElementById("messages").innerHTML = `
+      <h2 class="text-3xl font-bold mb-6">Messages</h2>
+      <div class="p-10 bg-zinc-900/50 border border-dashed border-zinc-800 rounded-3xl text-center">
+        <p class="text-zinc-500">Your message has been delivered successfully.</p>
+      </div>`;
+  } catch (e) {
+    showToast("Failed to send", "error");
+  }
 }
