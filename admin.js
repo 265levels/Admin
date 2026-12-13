@@ -28,6 +28,169 @@ firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
 const auth = firebase.auth();
 
+const LIVE_BACKEND_URL = "https://heroic-presence-production-f070.up.railway.app";
+const EXCLUDE_ADMINS_FROM_CLIENTS = false; // Set to true to hide admin accounts
+
+async function fetchAuthUsersLive() {
+  const currentUser = auth.currentUser;
+  if (!currentUser) return [];
+
+  const token = await currentUser.getIdToken();
+  const res = await fetch(`${LIVE_BACKEND_URL}/api/admin/auth-users`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+
+  if (!res.ok) {
+    throw new Error(`Backend responded with ${res.status}`);
+  }
+
+  const data = await res.json();
+  return data.users || [];
+}
+
+function loadClientsRealtime() {
+  const listContainer = document.getElementById("clients-list");
+  if (!listContainer) return;
+
+  let authUsersMap = new Map();
+  let firestoreUsersMap = new Map();
+  let productSellersMap = new Map();
+
+  function renderMerged() {
+    const merged = new Map(authUsersMap);
+
+    firestoreUsersMap.forEach((u, id) => {
+      const existing = merged.get(id) || {};
+      merged.set(id, {
+        ...existing,
+        ...u,
+        name: u.name || existing.name || "Unnamed User",
+        email: u.email || existing.email || "",
+        rawEmail: u.rawEmail || existing.rawEmail || "",
+        phone: u.phone || existing.phone || "",
+        isAdmin: Boolean(existing.isAdmin)
+      });
+    });
+
+    productSellersMap.forEach((seller, id) => {
+      if (!merged.has(id)) {
+        merged.set(id, { ...seller, isAdmin: false });
+      }
+    });
+
+    let clients = Array.from(merged.values());
+    if (EXCLUDE_ADMINS_FROM_CLIENTS) {
+      clients = clients.filter((c) => !c.isAdmin);
+    }
+
+    allClientsCache = clients;
+    renderClientsList(allClientsCache);
+  }
+
+  fetchAuthUsersLive()
+    .then((authUsers) => {
+      authUsersMap = new Map();
+      authUsers.forEach((u) => authUsersMap.set(u.id, u));
+      renderMerged();
+    })
+    .catch((err) => {
+      console.warn("Could not load Auth users from backend:", err);
+      renderMerged();
+    });
+
+  db.collection("users").onSnapshot(
+    (snapshot) => {
+      firestoreUsersMap = new Map();
+      snapshot.forEach((doc) => {
+        const data = doc.data() || {};
+        firestoreUsersMap.set(doc.id, {
+          id: doc.id,
+          name: data.name || data.displayName || data.fullName || "",
+          email: (data.email || "").toLowerCase(),
+          phone: data.phone || data.phoneNumber || "",
+          rawEmail: data.email || ""
+        });
+      });
+      renderMerged();
+    },
+    (error) => {
+      console.error("Error loading users:", error);
+    }
+  );
+
+  db.collection("products").onSnapshot(
+    (snapshot) => {
+      productSellersMap = new Map();
+      snapshot.forEach((doc) => {
+        const d = doc.data() || {};
+        if (d.sellerId && !productSellersMap.has(d.sellerId)) {
+          productSellersMap.set(d.sellerId, {
+            id: d.sellerId,
+            name: d.sellerName || "Unknown Seller",
+            email: (d.sellerEmail || "").toLowerCase(),
+            rawEmail: d.sellerEmail || "",
+            phone: ""
+          });
+        }
+      });
+      renderMerged();
+    },
+    (error) => {
+      console.error("Error loading product sellers:", error);
+    }
+  );
+}
+
+function renderClientsList(clients) {
+  const listContainer = document.getElementById("clients-list");
+  if (!listContainer) return;
+
+  if (!clients || clients.length === 0) {
+    listContainer.innerHTML = `
+      <div class="p-10 bg-zinc-900/30 border border-dashed border-zinc-800 rounded-3xl text-center">
+        <p class="text-zinc-500 text-lg">No clients found.</p>
+      </div>`;
+    return;
+  }
+
+  listContainer.innerHTML = clients
+    .map((client) => {
+      const initial = (client.name || client.rawEmail || "U").charAt(0).toUpperCase();
+      const safeId = encodeURIComponent(client.id);
+      const safeEmail = encodeURIComponent(client.rawEmail);
+
+      return `
+        <div class="bg-zinc-900 p-6 rounded-[2rem] border border-zinc-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 transition-all hover:border-zinc-700">
+          <div class="flex items-center gap-4">
+            <div class="w-14 h-14 bg-red-600/10 rounded-2xl flex items-center justify-center text-red-600 text-2xl font-black flex-shrink-0">
+              ${initial}
+            </div>
+            <div>
+              <h3 class="text-white font-bold text-xl">${client.name}</h3>
+              <p class="text-zinc-400 text-sm">${client.rawEmail || "No email"}</p>
+              ${client.phone ? `<p class="text-zinc-500 text-xs mt-0.5">${client.phone}</p>` : ""}
+              <div class="flex gap-2 mt-1.5">
+                <span class="text-[9px] bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded-full uppercase font-bold tracking-tighter">
+                  UID: ${client.id.substring(0, 8)}...
+                </span>
+                ${client.isAdmin ? `
+                  <span class="text-[9px] bg-red-600/20 text-red-400 px-2 py-0.5 rounded-full uppercase font-bold tracking-tighter">
+                    Admin
+                  </span>` : ""}
+              </div>
+            </div>
+          </div>
+
+          <button onclick="prepareAdminMessage(decodeURIComponent('${safeId}'), decodeURIComponent('${safeEmail}'))"
+                  class="w-full md:w-auto bg-red-600 hover:bg-red-700 text-white px-8 py-4 rounded-2xl font-black transition-all active:scale-95 shadow-lg shadow-red-900/20">
+            MESSAGE CLIENT
+          </button>
+        </div>
+      `;
+    })
+    .join("");
+}
+
 // --- Utility Functions ---
 function showToast(message, type = "info") {
   const container = document.getElementById("toast-container");
