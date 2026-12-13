@@ -141,6 +141,15 @@ function loadClientsRealtime() {
   );
 }
 
+function escapeHtml(value = "") {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderClientsList(clients) {
   const listContainer = document.getElementById("clients-list");
   if (!listContainer) return;
@@ -155,9 +164,12 @@ function renderClientsList(clients) {
 
   listContainer.innerHTML = clients
     .map((client) => {
-      const initial = (client.name || client.rawEmail || "U").charAt(0).toUpperCase();
-      const safeId = encodeURIComponent(client.id);
-      const safeEmail = encodeURIComponent(client.rawEmail);
+      const displayName = client.name || "Unnamed User";
+      const rawEmail = client.rawEmail || "";
+      const safeIdAttr = escapeHtml(client.id || "");
+      const safeEmailAttr = escapeHtml(rawEmail);
+      const initial = escapeHtml((displayName || rawEmail || "U").charAt(0).toUpperCase());
+      const shortUid = escapeHtml(String(client.id || "").substring(0, 8));
 
       return `
         <div class="bg-zinc-900 p-6 rounded-[2rem] border border-zinc-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 transition-all hover:border-zinc-700">
@@ -166,12 +178,12 @@ function renderClientsList(clients) {
               ${initial}
             </div>
             <div>
-              <h3 class="text-white font-bold text-xl">${client.name}</h3>
-              <p class="text-zinc-400 text-sm">${client.rawEmail || "No email"}</p>
-              ${client.phone ? `<p class="text-zinc-500 text-xs mt-0.5">${client.phone}</p>` : ""}
+              <h3 class="text-white font-bold text-xl">${escapeHtml(displayName)}</h3>
+              <p class="text-zinc-400 text-sm">${rawEmail ? escapeHtml(rawEmail) : "No email"}</p>
+              ${client.phone ? `<p class="text-zinc-500 text-xs mt-0.5">${escapeHtml(client.phone)}</p>` : ""}
               <div class="flex gap-2 mt-1.5">
                 <span class="text-[9px] bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded-full uppercase font-bold tracking-tighter">
-                  UID: ${client.id.substring(0, 8)}...
+                  UID: ${shortUid}...
                 </span>
                 ${client.isAdmin ? `
                   <span class="text-[9px] bg-red-600/20 text-red-400 px-2 py-0.5 rounded-full uppercase font-bold tracking-tighter">
@@ -181,7 +193,10 @@ function renderClientsList(clients) {
             </div>
           </div>
 
-          <button onclick="prepareAdminMessage(decodeURIComponent('${safeId}'), decodeURIComponent('${safeEmail}'))"
+          <button type="button"
+                  data-user-id="${safeIdAttr}"
+                  data-user-email="${safeEmailAttr}"
+                  onclick="prepareAdminMessage(this.dataset.userId, this.dataset.userEmail)"
                   class="w-full md:w-auto bg-red-600 hover:bg-red-700 text-white px-8 py-4 rounded-2xl font-black transition-all active:scale-95 shadow-lg shadow-red-900/20">
             MESSAGE CLIENT
           </button>
@@ -487,36 +502,6 @@ async function processApproval(id, decision, sellerId = "") {
 
 let allClientsCache = [];
 
-/*function loadClientsRealtime() {
-  const listContainer = document.getElementById("clients-list");
-  if (!listContainer) return;
-
-  db.collection("users").onSnapshot(
-    (snapshot) => {
-      allClientsCache = [];
-      snapshot.forEach((doc) => {
-        const data = doc.data() || {};
-        allClientsCache.push({
-          id: doc.id,
-          name: data.name || data.displayName || data.fullName || "Unnamed User",
-          email: (data.email || "").toLowerCase(),
-          phone: data.phone || data.phoneNumber || "",
-          rawEmail: data.email || ""
-        });
-      });
-
-      renderClientsList(allClientsCache);
-    },
-    (error) => {
-      console.error("Error loading clients:", error);
-      listContainer.innerHTML = `
-        <div class="p-6 bg-red-500/10 border border-red-500/20 rounded-2xl text-red-500 text-sm">
-          <strong>Error loading clients:</strong> ${error.message}
-        </div>`;
-    }
-  );
-}*/
-
 function loadClientsRealtime() {
   const listContainer = document.getElementById("clients-list");
   if (!listContainer) return;
@@ -701,88 +686,6 @@ document.addEventListener('keydown', (e) => {
 
 
 // --- Client Search & Messaging Logic ---
-/*async function searchClients() {
-    const searchInput = document.getElementById('client-search-input').value.trim();
-    const listContainer = document.getElementById('clients-list');
-    
-    if (!searchInput) {
-        showToast("Please enter an email", "error");
-        return;
-    }
-
-    // Loading state
-    listContainer.innerHTML = `
-        <div class="flex flex-col items-center justify-center p-12 space-y-4">
-            <div class="w-8 h-8 border-4 border-red-600 border-t-transparent rounded-full animate-spin"></div>
-            <p class="text-zinc-500 animate-pulse font-medium">Searching sellers...</p>
-        </div>`;
-
-    try {
-        // Search the 'products' collection for the seller's email
-        const snapshot = await db.collection("products")
-            .where("sellerEmail", "==", searchInput.toLowerCase())
-            .get();
-
-        if (snapshot.empty) {
-            listContainer.innerHTML = `
-                <div class="p-10 bg-zinc-900/30 border border-dashed border-zinc-800 rounded-3xl text-center">
-                    <p class="text-zinc-500 italic text-lg">No seller found with email: ${searchInput}</p>
-                    <p class="text-zinc-600 text-xs mt-2 uppercase tracking-widest">Verify the email and try again</p>
-                </div>`;
-            return;
-        }
-
-        listContainer.innerHTML = "";
-        
-        // Use a Set to avoid listing the same seller multiple times if they have many products
-        const seenSellers = new Set();
-
-        snapshot.forEach(doc => {
-            const data = doc.data();
-            const sellerId = data.sellerId; // This is the crucial UID
-            const sellerEmail = data.sellerEmail;
-            const sellerName = data.sellerName || 'Unknown Seller';
-
-            if (!seenSellers.has(sellerId)) {
-                seenSellers.add(sellerId);
-                
-                listContainer.innerHTML += `
-                    <div class="bg-zinc-900 p-8 rounded-[2rem] border border-zinc-800 flex flex-col md:flex-row justify-between items-center gap-6 animate-fadeIn transition-all hover:border-zinc-700">
-                        <div class="flex items-center gap-4">
-                            <div class="w-14 h-14 bg-red-600/10 rounded-2xl flex items-center justify-center text-red-600 text-2xl font-black">
-                                ${sellerName.charAt(0)}
-                            </div>
-                            <div>
-                                <h3 class="text-white font-bold text-xl">${sellerName}</h3>
-                                <p class="text-zinc-400 text-sm">${sellerEmail}</p>
-                                <div class="flex gap-2 mt-1">
-                                    <span class="text-[9px] bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded-full uppercase font-bold tracking-tighter">
-                                        UID: ${sellerId.substring(0, 8)}...
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-                        
-                        <button onclick="prepareAdminMessage('${sellerId}', '${sellerEmail}')" 
-                                class="w-full md:w-auto bg-red-600 hover:bg-red-700 text-white px-10 py-4 rounded-2xl font-black transition-all active:scale-95 shadow-lg shadow-red-900/20">
-                            MESSAGE SELLER
-                        </button>
-                    </div>`;
-            }
-        });
-
-        logActivity("Search", `Searched for client: ${searchInput}`);
-
-    } catch (error) {
-        console.error("Search Error:", error);
-        showToast("Permission denied or search failed", "error");
-        
-        listContainer.innerHTML = `
-            <div class="p-6 bg-red-500/10 border border-red-500/20 rounded-2xl text-red-500 text-sm">
-                <strong>Error:</strong> ${error.message}
-            </div>`;
-    }
-} */
 
 async function searchClients() {
   const searchTypeEl = document.getElementById("search-type");
