@@ -160,6 +160,13 @@ async function fetchAuthUsersLive() {
   return data.users || [];
 }
 
+function updateTotalUsersCount(count) {
+  const totalUsersEl = document.getElementById("total-users");
+  if (totalUsersEl) {
+    totalUsersEl.textContent = Number(count || 0).toLocaleString();
+  }
+}
+
 function loadClientsRealtime() {
   const listContainer = document.getElementById("clients-list");
   if (!listContainer) return;
@@ -196,6 +203,7 @@ function loadClientsRealtime() {
     }
 
     allClientsCache = clients;
+    updateTotalUsersCount(allClientsCache.length); 
     renderClientsList(allClientsCache);
   }
 
