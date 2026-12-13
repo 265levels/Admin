@@ -27,7 +27,7 @@ firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
 const auth = firebase.auth();
 
-const LIVE_BACKEND_URL = "https://heroic-presence-production-f070.up.railway.app";
+const LIVE_BACKEND_URL = "https://levels-backend-production.up.railway.app";
 const EXCLUDE_ADMINS_FROM_CLIENTS = false; // Set to true to hide admin accounts
 
 // --- Utility Functions ---
