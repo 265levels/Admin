@@ -101,7 +101,7 @@ auth.onAuthStateChanged(async (user) => {
     overlay.classList.remove("hidden");
   }
 });
-
+ 
 // --- Dashboard Initialization ---
 function startDashboard(role) {
   loadImagesRealtime();
@@ -726,10 +726,6 @@ async function loadClientTransactionsForModal(client) {
       </div>`;
   }
 }
-```[cite: 1, 2, 3]
-
-Once pasted, test clicking a client card in the **Clients** tab and let me know if any field name (for profile photo, National ID photo, ID number, location, product fields, or transactions) needs to be tuned.
-
 
 // --- Utility Functions ---
 function showToast(message, type = "info") {
