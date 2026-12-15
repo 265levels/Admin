@@ -1106,7 +1106,7 @@ auth.onAuthStateChanged(async (user) => {
 });
 
 // --- Dashboard Initialization ---
-function startDashboard(role) {
+/*function startDashboard(role) {
   // Always attach listeners when dashboard starts
   loadImagesRealtime();
   loadClientsRealtime();
@@ -1117,7 +1117,7 @@ function startDashboard(role) {
   if (role === "superadmin") {
     // superadmin-specific features
   }
-}
+}*/
 
 // --- Tab Navigation ---
 function switchTab(tabId) {
