@@ -2,6 +2,21 @@
 // LEVELS ADMIN - admin.js
 // ======================
 
+//Adding notification badges
+function setSectionNotifBadge(sectionKey, count) {
+  const badge = document.getElementById(`badge-${sectionKey}`);
+  if (!badge) return;
+
+  const num = Number(count || 0);
+  if (num > 0) {
+    badge.textContent = num > 99 ? "99+" : String(num);
+    badge.classList.remove("hidden");
+  } else {
+    badge.textContent = "0";
+    badge.classList.add("hidden");
+  }
+}
+
 // --- Helper Function: Generate Unique Transit Code ---
 function generateTransitCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -171,7 +186,7 @@ function traceTicketUserAccount(userId) {
   }
 }
 
-function loadTicketsRealtime() {
+function loadTicketsRealtime() {  
   const container = document.getElementById("tickets") || document.getElementById("Tickets");
   if (!container) return;
 
@@ -199,18 +214,25 @@ function loadTicketsRealtime() {
   if (adminTicketsUnsub) adminTicketsUnsub();
 
   adminTicketsUnsub = db
-    .collection("tickets")
-    .orderBy("updatedAt", "desc")
-    .onSnapshot(
-      async (snapshot) => {
-        const listEl = document.getElementById("tickets-list");
-        if (!listEl) return;
-
-        if (snapshot.empty) {
-          listEl.innerHTML = `<p class="text-zinc-500 text-sm p-4">No support tickets yet.</p>`;
-          return;
-        }
-
+      .collection("tickets")
+      .orderBy("updatedAt", "desc")
+      .onSnapshot(
+        async (snapshot) => {
+          let unreadTicketsTotal = 0;
+          snapshot.forEach((doc) => {
+            const data = doc.data() || {};
+            unreadTicketsTotal += Number(data.unreadForAdmin || 0);
+          });
+          setSectionNotifBadge("tickets", unreadTicketsTotal);
+  
+          const listEl = document.getElementById("tickets-list");
+          if (!listEl) return;
+  
+          if (snapshot.empty) {
+            listEl.innerHTML = `<p class="text-zinc-500 text-sm p-4">No support tickets yet.</p>`;
+            return;
+          }
+          
         const resolvedTickets = await Promise.all(
           snapshot.docs.map((doc) => enrichTicketWithAccount(doc.id, doc.data() || {}))
         );
@@ -1170,6 +1192,7 @@ function loadImagesRealtime() {
       const counter = document.getElementById("counter-pending-images");
 
       if (counter) counter.innerText = snapshot.size;
+      setSectionNotifBadge("images", snapshot.size);
       if (!queueContainer) return;
       queueContainer.innerHTML = "";
 
