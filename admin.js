@@ -167,6 +167,72 @@ function updateTotalUsersCount(count) {
   }
 }
 
+window.productsBySellerId = window.productsBySellerId || {};
+window.allAdminProducts = window.allAdminProducts || [];
+window.clientsById = window.clientsById || {};
+
+function escapeHtml(value = "") {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function getClientField(data, keys, fallback = "") {
+  for (const key of keys) {
+    if (
+      data &&
+      data[key] !== undefined &&
+      data[key] !== null &&
+      String(data[key]).trim() !== ""
+    ) {
+      return data[key];
+    }
+  }
+  return fallback;
+}
+
+function getProductImages(product) {
+  if (Array.isArray(product.images) && product.images.length > 0) return product.images;
+  if (Array.isArray(product.imageUrls) && product.imageUrls.length > 0) return product.imageUrls;
+  const single =
+    product.image || product.imageUrl || product.photo || product.thumbnail || "";
+  return single ? [single] : [];
+}
+
+function getClientProducts(client) {
+  const byId = (window.productsBySellerId && window.productsBySellerId[client.id]) || [];
+  if (byId.length > 0) return byId;
+
+  const clientEmail = (client.rawEmail || client.email || "").toLowerCase();
+  if (!clientEmail || !Array.isArray(window.allAdminProducts)) return [];
+
+  return window.allAdminProducts.filter(
+    (p) => (p.sellerEmail || "").toLowerCase() === clientEmail
+  );
+}
+
+function indexAdminProducts(productDocs) {
+  const bySeller = {};
+  const all = [];
+
+  (productDocs || []).forEach((doc) => {
+    const data = doc.data ? doc.data() || {} : doc || {};
+    const item = { id: doc.id, ...data };
+    all.push(item);
+
+    if (data.sellerId) {
+      bySeller[data.sellerId] = bySeller[data.sellerId] || [];
+      bySeller[data.sellerId].push(item);
+    }
+  });
+
+  window.allAdminProducts = all;
+  window.productsBySellerId = bySeller;
+}
+
 function loadClientsRealtime() {
   const listContainer = document.getElementById("clients-list");
   if (!listContainer) return;
@@ -187,6 +253,7 @@ function loadClientsRealtime() {
         email: u.email || existing.email || "",
         rawEmail: u.rawEmail || existing.rawEmail || "",
         phone: u.phone || existing.phone || "",
+        rawData: u.rawData || existing.rawData || u,
         isAdmin: Boolean(existing.isAdmin)
       });
     });
@@ -198,19 +265,21 @@ function loadClientsRealtime() {
     });
 
     let clients = Array.from(merged.values());
-    if (EXCLUDE_ADMINS_FROM_CLIENTS) {
+    if (typeof EXCLUDE_ADMINS_FROM_CLIENTS !== "undefined" && EXCLUDE_ADMINS_FROM_CLIENTS) {
       clients = clients.filter((c) => !c.isAdmin);
     }
 
     allClientsCache = clients;
-    updateTotalUsersCount(allClientsCache.length); 
+    if (typeof updateTotalUsersCount === "function") {
+      updateTotalUsersCount(allClientsCache.length);
+    }
     renderClientsList(allClientsCache);
   }
 
   fetchAuthUsersLive()
     .then((authUsers) => {
       authUsersMap = new Map();
-      authUsers.forEach((u) => authUsersMap.set(u.id, u));
+      authUsers.forEach((u) => authUsersMap.set(u.id, { ...u, rawData: u.rawData || u }));
       renderMerged();
     })
     .catch((err) => {
@@ -228,7 +297,8 @@ function loadClientsRealtime() {
           name: data.name || data.displayName || data.fullName || "",
           email: (data.email || "").toLowerCase(),
           phone: data.phone || data.phoneNumber || "",
-          rawEmail: data.email || ""
+          rawEmail: data.email || "",
+          rawData: data
         });
       });
       renderMerged();
@@ -240,6 +310,8 @@ function loadClientsRealtime() {
 
   db.collection("products").onSnapshot(
     (snapshot) => {
+      indexAdminProducts(snapshot.docs);
+
       productSellersMap = new Map();
       snapshot.forEach((doc) => {
         const d = doc.data() || {};
@@ -249,7 +321,8 @@ function loadClientsRealtime() {
             name: d.sellerName || "Unknown Seller",
             email: (d.sellerEmail || "").toLowerCase(),
             rawEmail: d.sellerEmail || "",
-            phone: ""
+            phone: "",
+            rawData: d
           });
         }
       });
@@ -261,18 +334,11 @@ function loadClientsRealtime() {
   );
 }
 
-function escapeHtml(value = "") {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
 function renderClientsList(clients) {
   const listContainer = document.getElementById("clients-list");
   if (!listContainer) return;
+
+  window.clientsById = window.clientsById || {};
 
   if (!clients || clients.length === 0) {
     listContainer.innerHTML = `
@@ -284,31 +350,78 @@ function renderClientsList(clients) {
 
   listContainer.innerHTML = clients
     .map((client) => {
+      window.clientsById[client.id] = client;
+
+      const raw = client.rawData || client;
       const displayName = client.name || "Unnamed User";
       const rawEmail = client.rawEmail || "";
+      const profilePhoto = getClientField(raw, [
+        "profilePhoto",
+        "profilePhotoUrl",
+        "photoURL",
+        "avatar",
+        "profileImage"
+      ]);
+      const nationalIdPhoto = getClientField(raw, [
+        "nationalIdPhoto",
+        "nationalIdUrl",
+        "idPhoto",
+        "idImage",
+        "idCardUrl"
+      ]);
+      const idNumber = getClientField(raw, [
+        "idNumber",
+        "nationalId",
+        "nationalIdNumber",
+        "idNo"
+      ]);
+      const location = getClientField(raw, [
+        "location",
+        "address",
+        "city",
+        "district",
+        "region"
+      ]);
+
       const safeIdAttr = escapeHtml(client.id || "");
       const safeEmailAttr = escapeHtml(rawEmail);
       const initial = escapeHtml((displayName || rawEmail || "U").charAt(0).toUpperCase());
       const shortUid = escapeHtml(String(client.id || "").substring(0, 8));
 
       return `
-        <div class="bg-zinc-900 p-6 rounded-[2rem] border border-zinc-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 transition-all hover:border-zinc-700">
+        <div onclick="openClientDetails('${safeIdAttr}')"
+             role="button"
+             tabindex="0"
+             onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openClientDetails('${safeIdAttr}');}"
+             class="bg-zinc-900 p-6 rounded-[2rem] border border-zinc-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 transition-all hover:border-zinc-700 cursor-pointer">
           <div class="flex items-center gap-4">
-            <div class="w-14 h-14 bg-red-600/10 rounded-2xl flex items-center justify-center text-red-600 text-2xl font-black flex-shrink-0">
-              ${initial}
-            </div>
+            ${
+              profilePhoto
+                ? `<img src="${escapeHtml(profilePhoto)}"
+                        alt="${escapeHtml(displayName)}"
+                        class="w-14 h-14 rounded-2xl object-cover border border-zinc-700 flex-shrink-0">`
+                : `<div class="w-14 h-14 bg-red-600/10 rounded-2xl flex items-center justify-center text-red-600 text-2xl font-black flex-shrink-0">
+                     ${initial}
+                   </div>`
+            }
             <div>
               <h3 class="text-white font-bold text-xl">${escapeHtml(displayName)}</h3>
               <p class="text-zinc-400 text-sm">${rawEmail ? escapeHtml(rawEmail) : "No email"}</p>
               ${client.phone ? `<p class="text-zinc-500 text-xs mt-0.5">${escapeHtml(client.phone)}</p>` : ""}
-              <div class="flex gap-2 mt-1.5">
+              <div class="flex flex-wrap gap-2 mt-1.5">
                 <span class="text-[9px] bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded-full uppercase font-bold tracking-tighter">
                   UID: ${shortUid}...
                 </span>
-                ${client.isAdmin ? `
-                  <span class="text-[9px] bg-red-600/20 text-red-400 px-2 py-0.5 rounded-full uppercase font-bold tracking-tighter">
-                    Admin
-                  </span>` : ""}
+                ${
+                  client.isAdmin
+                    ? `<span class="text-[9px] bg-red-600/20 text-red-400 px-2 py-0.5 rounded-full uppercase font-bold tracking-tighter">
+                         Admin
+                       </span>`
+                    : ""
+                }
+                ${location ? `<span class="text-[10px] bg-zinc-800 text-zinc-300 px-2.5 py-0.5 rounded-full">${escapeHtml(location)}</span>` : ""}
+                ${idNumber ? `<span class="text-[10px] bg-zinc-800 text-zinc-300 px-2.5 py-0.5 rounded-full">ID: ${escapeHtml(idNumber)}</span>` : ""}
+                ${nationalIdPhoto ? `<span class="text-[10px] bg-emerald-500/10 text-emerald-400 px-2.5 py-0.5 rounded-full">ID Photo Uploaded</span>` : ""}
               </div>
             </div>
           </div>
@@ -316,7 +429,7 @@ function renderClientsList(clients) {
           <button type="button"
                   data-user-id="${safeIdAttr}"
                   data-user-email="${safeEmailAttr}"
-                  onclick="prepareAdminMessage(this.dataset.userId, this.dataset.userEmail)"
+                  onclick="event.stopPropagation(); prepareAdminMessage(this.dataset.userId, this.dataset.userEmail)"
                   class="w-full md:w-auto bg-red-600 hover:bg-red-700 text-white px-8 py-4 rounded-2xl font-black transition-all active:scale-95 shadow-lg shadow-red-900/20">
             MESSAGE CLIENT
           </button>
@@ -325,6 +438,298 @@ function renderClientsList(clients) {
     })
     .join("");
 }
+
+function ensureClientDetailsModal() {
+  let modal = document.getElementById("client-details-modal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "client-details-modal";
+    modal.className =
+      "fixed inset-0 bg-black/85 z-[950] hidden items-center justify-center p-4 backdrop-blur-md";
+    modal.onclick = (e) => {
+      if (e.target === modal) closeClientDetails();
+    };
+    document.body.appendChild(modal);
+  }
+  return modal;
+}
+
+function closeClientDetails() {
+  const modal = document.getElementById("client-details-modal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.style.display = "none";
+  document.body.style.overflow = "";
+}
+
+async function openClientDetails(clientId) {
+  const client = window.clientsById && window.clientsById[clientId];
+  if (!client) return;
+
+  const raw = client.rawData || client;
+  const displayName = client.name || "Unnamed User";
+  const rawEmail = client.rawEmail || "No email";
+  const phone = client.phone || "No phone";
+  const profilePhoto = getClientField(raw, [
+    "profilePhoto",
+    "profilePhotoUrl",
+    "photoURL",
+    "avatar",
+    "profileImage"
+  ]);
+  const nationalIdPhoto = getClientField(raw, [
+    "nationalIdPhoto",
+    "nationalIdUrl",
+    "idPhoto",
+    "idImage",
+    "idCardUrl"
+  ]);
+  const idNumber = getClientField(
+    raw,
+    ["idNumber", "nationalId", "nationalIdNumber", "idNo"],
+    "Not provided"
+  );
+  const location = getClientField(
+    raw,
+    ["location", "address", "city", "district", "region"],
+    "Not provided"
+  );
+
+  const modal = ensureClientDetailsModal();
+  modal.innerHTML = `
+    <div class="bg-zinc-900 border border-zinc-800 rounded-[2rem] w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 md:p-8 text-white relative shadow-2xl">
+      <div class="flex items-start justify-between gap-4 border-b border-zinc-800 pb-5">
+        <div class="flex items-center gap-4">
+          ${
+            profilePhoto
+              ? `<img src="${escapeHtml(profilePhoto)}"
+                      alt="${escapeHtml(displayName)}"
+                      onclick='openAdminSlideshow(${escapeHtml(JSON.stringify([profilePhoto]))})'
+                      class="w-20 h-20 rounded-2xl object-cover border border-zinc-700 cursor-pointer hover:opacity-90">`
+              : `<div class="w-20 h-20 rounded-2xl bg-red-600/10 text-red-500 flex items-center justify-center text-3xl font-black">
+                   ${escapeHtml(displayName.charAt(0).toUpperCase())}
+                 </div>`
+          }
+          <div>
+            <h2 class="text-2xl font-black">${escapeHtml(displayName)}</h2>
+            <p class="text-zinc-400 text-sm">${escapeHtml(rawEmail)}</p>
+            <p class="text-zinc-500 text-xs mt-1">${escapeHtml(phone)} · UID: ${escapeHtml(client.id)}</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeClientDetails()" class="text-zinc-400 hover:text-white text-3xl leading-none px-2">×</button>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
+        <div class="bg-zinc-950/70 border border-zinc-800/80 rounded-2xl p-4">
+          <p class="text-xs uppercase tracking-wider text-zinc-500 font-bold">National ID Number</p>
+          <p class="text-base font-semibold text-white mt-1">${escapeHtml(idNumber)}</p>
+        </div>
+        <div class="bg-zinc-950/70 border border-zinc-800/80 rounded-2xl p-4">
+          <p class="text-xs uppercase tracking-wider text-zinc-500 font-bold">Location</p>
+          <p class="text-base font-semibold text-white mt-1">${escapeHtml(location)}</p>
+        </div>
+      </div>
+
+      <div class="mt-6">
+        <p class="text-xs uppercase tracking-wider text-zinc-500 font-bold mb-2">National ID Photo</p>
+        ${
+          nationalIdPhoto
+            ? `<div class="bg-zinc-950/70 border border-zinc-800 rounded-2xl p-3 flex flex-col sm:flex-row items-center gap-4">
+                 <img src="${escapeHtml(nationalIdPhoto)}"
+                      alt="National ID for ${escapeHtml(displayName)}"
+                      onclick='openAdminSlideshow(${escapeHtml(JSON.stringify([nationalIdPhoto]))})'
+                      class="w-full sm:w-56 h-36 object-cover rounded-xl border border-zinc-800 cursor-pointer hover:opacity-90">
+                 <div class="text-sm text-zinc-400">
+                   <p class="text-white font-semibold">ID Document Attached</p>
+                   <p class="text-xs text-zinc-500 mt-1">Click the image to view full screen.</p>
+                 </div>
+               </div>`
+            : `<div class="bg-zinc-950/50 border border-dashed border-zinc-800 rounded-2xl p-5 text-sm text-zinc-500">
+                 No National ID photo on file.
+               </div>`
+        }
+      </div>
+
+      <div class="mt-7">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-sm uppercase tracking-wider text-zinc-400 font-bold">Products Selling</h3>
+          <span id="client-products-count" class="text-xs text-zinc-500">Loading...</span>
+        </div>
+        <div id="client-details-products" class="space-y-2.5">
+          <div class="p-4 bg-zinc-950/60 border border-zinc-800 rounded-2xl text-sm text-zinc-500">
+            Loading products...
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-7">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-sm uppercase tracking-wider text-zinc-400 font-bold">Transactions</h3>
+          <span id="client-tx-count" class="text-xs text-zinc-500">Loading...</span>
+        </div>
+        <div id="client-details-transactions" class="space-y-2.5">
+          <div class="p-4 bg-zinc-950/60 border border-zinc-800 rounded-2xl text-sm text-zinc-500">
+            Loading transactions...
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-7 pt-5 border-t border-zinc-800 flex flex-wrap justify-end gap-3">
+        <button type="button" onclick="closeClientDetails()" class="px-5 py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-sm font-bold">
+          Close
+        </button>
+        <button type="button"
+                data-user-id="${escapeHtml(client.id)}"
+                data-user-email="${escapeHtml(client.rawEmail || "")}"
+                onclick="closeClientDetails(); prepareAdminMessage(this.dataset.userId, this.dataset.userEmail)"
+                class="px-6 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-sm font-black">
+          MESSAGE CLIENT
+        </button>
+      </div>
+    </div>
+  `;
+
+  modal.classList.remove("hidden");
+  modal.style.display = "flex";
+  document.body.style.overflow = "hidden";
+
+  await Promise.all([
+    loadClientProductsForModal(client),
+    loadClientTransactionsForModal(client)
+  ]);
+}
+
+async function loadClientProductsForModal(client) {
+  const container = document.getElementById("client-details-products");
+  const countEl = document.getElementById("client-products-count");
+  if (!container) return;
+
+  let products = getClientProducts(client);
+
+  if (products.length === 0) {
+    try {
+      const snap = await db
+        .collection("products")
+        .where("sellerId", "==", client.id)
+        .limit(30)
+        .get();
+      products = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch (err) {
+      console.error("Error loading client products:", err);
+      if (countEl) countEl.textContent = "Error";
+      container.innerHTML = `
+        <div class="p-4 bg-red-500/10 border border-red-500/20 rounded-2xl text-sm text-red-400">
+          Could not load products: ${escapeHtml(err.message)}
+        </div>`;
+      return;
+    }
+  }
+
+  if (countEl) {
+    countEl.textContent = `${products.length} ${products.length === 1 ? "item" : "items"}`;
+  }
+
+  if (products.length === 0) {
+    container.innerHTML = `
+      <div class="p-4 bg-zinc-950/60 border border-zinc-800 rounded-2xl text-sm text-zinc-500">
+        This client is not currently selling any products.
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = products
+    .map((product) => {
+      const imgs = getProductImages(product);
+      const thumb = imgs[0] || "";
+      const title = product.name || product.title || product.productName || `Product ${product.id}`;
+      const price = product.price ?? product.amount ?? "";
+      const status = product.status || product.approvalStatus || "";
+      const safeSlidesJson = escapeHtml(JSON.stringify(imgs));
+
+      return `
+        <div class="p-3.5 bg-zinc-950/80 border border-zinc-800 rounded-2xl flex items-center justify-between gap-4">
+          <div class="flex items-center gap-3.5 min-w-0">
+            ${
+              thumb
+                ? `<img src="${escapeHtml(thumb)}"
+                        alt="${escapeHtml(title)}"
+                        onclick='openAdminSlideshow(${safeSlidesJson})'
+                        class="w-14 h-14 rounded-xl object-cover border border-zinc-800 flex-shrink-0 cursor-pointer hover:opacity-90">`
+                : `<div class="w-14 h-14 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500 text-xs font-bold flex-shrink-0">
+                     No Img
+                   </div>`
+            }
+            <div class="min-w-0">
+              <p class="text-sm font-bold text-white truncate">${escapeHtml(title)}</p>
+              <p class="text-xs text-zinc-500 truncate">
+                ID: ${escapeHtml(product.id)}${status ? ` · Status: ${escapeHtml(status)}` : ""}
+              </p>
+            </div>
+          </div>
+          ${
+            price !== ""
+              ? `<p class="text-sm font-black text-white flex-shrink-0">${escapeHtml(price)}</p>`
+              : ""
+          }
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function loadClientTransactionsForModal(client) {
+  const container = document.getElementById("client-details-transactions");
+  const countEl = document.getElementById("client-tx-count");
+  if (!container) return;
+
+  try {
+    // Adjust collection/field names below if your transactions collection or user field differs
+    const snap = await db
+      .collection("transactions")
+      .where("userId", "==", client.id)
+      .limit(25)
+      .get();
+    const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+    if (countEl) countEl.textContent = `${docs.length} found`;
+
+    if (docs.length === 0) {
+      container.innerHTML = `
+        <div class="p-4 bg-zinc-950/60 border border-zinc-800 rounded-2xl text-sm text-zinc-500">
+          No transactions found for this client.
+        </div>`;
+      return;
+    }
+
+    container.innerHTML = docs
+      .map((tx) => {
+        const amount = tx.amount ?? tx.total ?? "";
+        const status = tx.status || "Completed";
+        const ref = tx.reference || tx.txRef || tx.id;
+        return `
+          <div class="p-4 bg-zinc-950/80 border border-zinc-800 rounded-2xl flex items-center justify-between gap-4">
+            <div>
+              <p class="text-sm font-bold text-white">${escapeHtml(tx.description || tx.title || `Transaction ${ref}`)}</p>
+              <p class="text-xs text-zinc-500">Ref: ${escapeHtml(ref)} · Status: ${escapeHtml(status)}</p>
+            </div>
+            ${amount !== "" ? `<p class="text-sm font-black text-emerald-400">${escapeHtml(amount)}</p>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+  } catch (err) {
+    console.error("Error loading client transactions:", err);
+    if (countEl) countEl.textContent = "Error";
+    container.innerHTML = `
+      <div class="p-4 bg-red-500/10 border border-red-500/20 rounded-2xl text-sm text-red-400">
+        Could not load transactions: ${escapeHtml(err.message)}
+      </div>`;
+  }
+}
+```[cite: 1, 2, 3]
+
+Once pasted, test clicking a client card in the **Clients** tab and let me know if any field name (for profile photo, National ID photo, ID number, location, product fields, or transactions) needs to be tuned.
+
 
 // --- Utility Functions ---
 function showToast(message, type = "info") {
@@ -355,6 +760,15 @@ async function logActivity(action, details) {
   } catch (e) {
     console.warn("Failed to log activity:", e);
   }
+}
+
+function escapeHtml(value = "") {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 // --- Authentication ---
@@ -501,19 +915,19 @@ function loadImagesRealtime() {
             <div class="flex-1 flex flex-col justify-between">
               <div>
                 <div class="flex justify-between items-start mb-2">
-                  <h3 class="text-xl font-bold text-white">${product.title}</h3>
+                  <h3 class="text-xl font-bold text-white">${escapeHtml(product.title || "")}</h3>
                   <span class="bg-red-500/10 text-red-500 text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-widest">Pending</span>
                 </div>
-                <p class="text-zinc-400 text-sm line-clamp-2 mb-4">${product.description}</p>
+                <p class="text-zinc-400 text-sm line-clamp-2 mb-4">${escapeHtml(product.description || "")}</p>
 
                 <div class="grid grid-cols-2 gap-4 text-xs">
                   <div class="bg-zinc-950/50 p-3 rounded-xl border border-zinc-800">
                     <p class="text-zinc-500 uppercase font-bold text-[9px]">Price</p>
-                    <p class="text-white font-mono text-sm">MWK ${Number(product.price).toLocaleString()}</p>
+                    <p class="text-white font-mono text-sm">MWK ${Number(product.price || 0).toLocaleString()}</p>
                   </div>
                   <div class="bg-zinc-950/50 p-3 rounded-xl border border-zinc-800">
                     <p class="text-zinc-500 uppercase font-bold text-[9px]">Seller</p>
-                    <p class="text-white text-sm">${product.sellerName || "Anonymous"}</p>
+                    <p class="text-white text-sm">${escapeHtml(product.sellerName || "Anonymous")}</p>
                   </div>
                 </div>
               </div>
