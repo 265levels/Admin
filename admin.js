@@ -108,9 +108,300 @@ function startDashboard(role) {
   loadClientsRealtime();
   updateOverviewStats();
   loadTransactionsRealtime();
+  loadTicketsRealtime();
 
   if (role === "superadmin") {
     // superadmin-specific features
+  }
+}
+
+// ====================== REAL-TIME ADMIN TICKETS ======================
+let adminTicketsUnsub = null;
+let adminActiveTicketMessagesUnsub = null;
+let selectedAdminTicketId = null;
+
+async function enrichTicketWithAccount(ticketId, ticketData) {
+  const userId = ticketData.userId || ticketId;
+  let userName = (ticketData.userName || "").trim();
+  let userEmail = (ticketData.userEmail || "").trim();
+  let userPhoto = (ticketData.userPhoto || "").trim();
+
+  const cachedClient = window.clientsById && window.clientsById[userId];
+  if (cachedClient) {
+    if (!userName) userName = cachedClient.name || "";
+    if (!userEmail) userEmail = cachedClient.rawEmail || cachedClient.email || "";
+  }
+
+  if ((!userName || !userEmail) && typeof db !== "undefined" && db && userId) {
+    try {
+      const userSnap = await db.collection("users").doc(userId).get();
+      if (userSnap.exists) {
+        const u = userSnap.data() || {};
+        if (!userName) userName = u.name || u.displayName || u.fullName || "";
+        if (!userEmail) userEmail = u.email || "";
+        if (!userPhoto) {
+          userPhoto =
+            u.profilePhoto || u.profilePhotoUrl || u.photoURL || u.avatar || "";
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (!userName) {
+    userName = userEmail ? userEmail.split("@")[0] : "Unnamed User";
+  }
+
+  return {
+    ...ticketData,
+    userId,
+    userName,
+    userEmail: userEmail || "No email on file",
+    userPhoto
+  };
+}
+
+function traceTicketUserAccount(userId) {
+  if (!userId) return;
+  if (typeof openClientDetails === "function" && window.clientsById && window.clientsById[userId]) {
+    openClientDetails(userId);
+    return;
+  }
+  if (typeof switchTab === "function") {
+    switchTab("clients");
+  }
+}
+
+function loadTicketsRealtime() {
+  const container = document.getElementById("tickets") || document.getElementById("Tickets");
+  if (!container) return;
+
+  if (!document.getElementById("tickets-workspace")) {
+    container.innerHTML = `
+      <div class="mb-6 flex items-center justify-between">
+        <div>
+          <h2 class="text-3xl font-bold">Support Tickets</h2>
+          <p class="text-zinc-400 text-sm mt-1">Live customer chats from the website help widget</p>
+        </div>
+      </div>
+      <div id="tickets-workspace" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div id="tickets-list" class="bg-zinc-900 border border-zinc-800 rounded-3xl p-4 space-y-2 max-h-[70vh] overflow-y-auto">
+          <p class="text-zinc-500 text-sm p-4">Loading tickets...</p>
+        </div>
+        <div id="ticket-chat-panel" class="lg:col-span-2 bg-zinc-900 border border-zinc-800 rounded-3xl p-5 flex flex-col h-[70vh]">
+          <div class="flex-1 flex items-center justify-center text-zinc-500 text-sm">
+            Select a ticket on the left to start chatting in real time
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (adminTicketsUnsub) adminTicketsUnsub();
+
+  adminTicketsUnsub = db
+    .collection("tickets")
+    .orderBy("updatedAt", "desc")
+    .onSnapshot(
+      async (snapshot) => {
+        const listEl = document.getElementById("tickets-list");
+        if (!listEl) return;
+
+        if (snapshot.empty) {
+          listEl.innerHTML = `<p class="text-zinc-500 text-sm p-4">No support tickets yet.</p>`;
+          return;
+        }
+
+        const resolvedTickets = await Promise.all(
+          snapshot.docs.map((doc) => enrichTicketWithAccount(doc.id, doc.data() || {}))
+        );
+
+        const items = resolvedTickets.map((t) => {
+          const id = t.userId || t.id;
+          const isSelected = selectedAdminTicketId === id;
+          const unread = Number(t.unreadForAdmin || 0);
+          const status = t.status || "open";
+
+          return `
+            <button type="button" onclick="selectAdminTicket('${escapeHtml(id)}')"
+                    class="w-full text-left p-3.5 rounded-2xl border transition ${
+                      isSelected
+                        ? "bg-zinc-800 border-red-500/60"
+                        : "bg-zinc-950/70 border-zinc-800 hover:bg-zinc-800/60"
+                    }">
+              <div class="flex items-center justify-between gap-2">
+                <strong class="font-bold text-sm text-white truncate">${escapeHtml(t.userName)}</strong>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${
+                    unread > 0
+                      ? `<span class="px-2 py-0.5 text-[10px] font-black rounded-full bg-red-600 text-white">${unread}</span>`
+                      : ""
+                  }
+                  <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full ${
+                    status === "closed"
+                      ? "bg-zinc-800 text-zinc-400"
+                      : "bg-emerald-500/15 text-emerald-400"
+                  }">${escapeHtml(status)}</span>
+                </div>
+              </div>
+              <p class="text-xs text-zinc-400 truncate mt-1">${escapeHtml(t.userEmail)}</p>
+              <p class="text-[10px] text-zinc-500 font-mono truncate mt-0.5">UID: ${escapeHtml(id)}</p>
+              <p class="text-xs text-zinc-300 truncate mt-1.5">${escapeHtml(t.lastMessage || "")}</p>
+            </button>
+          `;
+        });
+
+        listEl.innerHTML = items.join("");
+      },
+      (err) => {
+        console.error("Tickets snapshot error:", err);
+        showToast("Failed to load tickets: " + err.message, "error");
+      }
+    );
+}
+
+async function selectAdminTicket(ticketId) {
+  selectedAdminTicketId = ticketId;
+  const panel = document.getElementById("ticket-chat-panel");
+  if (!panel) return;
+
+  const ticketDoc = await db.collection("tickets").doc(ticketId).get();
+  const rawTicket = ticketDoc.exists ? ticketDoc.data() || {} : {};
+  const t = await enrichTicketWithAccount(ticketId, rawTicket);
+  const isClosed = (t.status || "open") === "closed";
+
+  await db.collection("tickets").doc(ticketId).set({ unreadForAdmin: 0 }, { merge: true });
+
+  panel.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-800">
+      <div>
+        <h3 class="font-bold text-base text-white">${escapeHtml(t.userName)}</h3>
+        <p class="text-xs text-zinc-400">${escapeHtml(t.userEmail)}</p>
+        <p class="text-[10px] text-zinc-500 font-mono mt-0.5">UID: ${escapeHtml(t.userId)}</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="traceTicketUserAccount('${escapeHtml(t.userId)}')"
+                class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-white">
+          View Account
+        </button>
+        <button type="button" onclick="toggleAdminTicketStatus('${escapeHtml(ticketId)}', '${isClosed ? "open" : "closed"}')"
+                class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${
+                  isClosed
+                    ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                    : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                }">
+          ${isClosed ? "Reopen Ticket" : "Close Ticket"}
+        </button>
+      </div>
+    </div>
+
+    <div id="admin-ticket-messages" class="flex-1 overflow-y-auto py-4 space-y-3 text-sm">
+      <p class="text-zinc-500 text-xs text-center py-6">Loading conversation...</p>
+    </div>
+
+    <form onsubmit="sendAdminTicketReply(event, '${escapeHtml(ticketId)}')"
+          class="pt-3 border-t border-zinc-800 flex items-center gap-2">
+      <input id="admin-ticket-reply-input" type="text" autocomplete="off"
+             placeholder="Write a reply to the customer..."
+             class="flex-1 bg-zinc-950 border border-zinc-800 focus:border-red-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none">
+      <button type="submit"
+              class="bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-xl text-sm transition">
+        Reply
+      </button>
+    </form>
+  `;
+
+  if (adminActiveTicketMessagesUnsub) adminActiveTicketMessagesUnsub();
+
+  adminActiveTicketMessagesUnsub = db
+    .collection("tickets")
+    .doc(ticketId)
+    .collection("messages")
+    .orderBy("createdAt", "asc")
+    .onSnapshot((snap) => {
+      const msgBox = document.getElementById("admin-ticket-messages");
+      if (!msgBox) return;
+
+      if (snap.empty) {
+        msgBox.innerHTML = `<p class="text-zinc-500 text-xs text-center py-6">No messages in this ticket yet.</p>`;
+        return;
+      }
+
+      const html = [];
+      snap.forEach((doc) => {
+        const m = doc.data() || {};
+        const isAdmin = m.senderRole === "admin";
+        html.push(`
+          <div class="flex flex-col ${isAdmin ? "items-end" : "items-start"}">
+            <span class="text-[10px] text-zinc-400 mb-1 px-1">
+              ${isAdmin ? escapeHtml(m.senderName || "Admin") : escapeHtml(m.senderName || t.userName)}
+            </span>
+            <div class="max-w-[78%] rounded-2xl px-4 py-2.5 text-sm ${
+              isAdmin
+                ? "bg-white text-black font-medium rounded-br-sm"
+                : "bg-zinc-800 text-white rounded-bl-sm"
+            }">
+              ${escapeHtml(m.text || "")}
+            </div>
+          </div>
+        `);
+      });
+
+      msgBox.innerHTML = html.join("");
+      msgBox.scrollTop = msgBox.scrollHeight;
+    });
+}
+
+async function sendAdminTicketReply(event, ticketId) {
+  event.preventDefault();
+  const input = document.getElementById("admin-ticket-reply-input");
+  const text = input ? input.value.trim() : "";
+  if (!text) return;
+
+  try {
+    const adminUser = auth.currentUser;
+    const adminName = (adminUser && (adminUser.displayName || adminUser.email)) || "Support Agent";
+
+    await db.collection("tickets").doc(ticketId).set(
+      {
+        status: "open",
+        lastMessage: text,
+        lastSender: "admin",
+        unreadForUser: firebase.firestore.FieldValue.increment(1),
+        unreadForAdmin: 0,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      },
+      { merge: true }
+    );
+
+    await db.collection("tickets").doc(ticketId).collection("messages").add({
+      senderId: adminUser ? adminUser.uid : "admin",
+      senderRole: "admin",
+      senderName: adminName,
+      text,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+
+    if (input) input.value = "";
+    logActivity("Ticket Reply", `Replied to ticket ${ticketId}`);
+  } catch (err) {
+    console.error("Failed to send reply:", err);
+    showToast("Reply failed: " + err.message, "error");
+  }
+}
+
+async function toggleAdminTicketStatus(ticketId, nextStatus) {
+  try {
+    await db.collection("tickets").doc(ticketId).set(
+      {
+        status: nextStatus,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      },
+      { merge: true }
+    );
+    showToast(`Ticket marked as ${nextStatus}`, "success");
+    selectAdminTicket(ticketId);
+  } catch (err) {
+    showToast("Could not update ticket status: " + err.message, "error");
   }
 }
 
