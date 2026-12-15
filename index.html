@@ -43,12 +43,34 @@
       <h1 class="hidden lg:block text-3xl font-black text-red-500 mb-8 tracking-tighter">LEVELS ADMIN</h1>
       
       <nav class="flex flex-col gap-2">
-        <button onclick="switchTab('overview')" class="tab-btn active">📊 Overview</button>
-        <button onclick="switchTab('clients')" class="tab-btn">👤 Clients</button>
-        <button onclick="switchTab('transactions')" class="tab-btn">💳 Transactions</button>
-        <button onclick="switchTab('images')" class="tab-btn">🖼 Image Approval</button>
-        <button onclick="switchTab('Tickets')" class="tab-btn">💬 Tickets </button>
-        <button onclick="logout()" class="tab-btn text-red-500 mt-6">🚪 Logout</button>
+        <button onclick="switchTab('overview')" class="tab-btn active flex items-center justify-between">
+          <span>📊 Overview</span>
+          <span id="badge-overview" class="hidden px-2 py-0.5 text-[10px] font-bold rounded-full bg-red-600 text-white">0</span>
+        </button>
+
+        <button onclick="switchTab('clients')" class="tab-btn flex items-center justify-between">
+          <span>👤 Clients</span>
+          <span id="badge-clients" class="hidden px-2 py-0.5 text-[10px] font-bold rounded-full bg-red-600 text-white">0</span>
+        </button>
+
+        <button onclick="switchTab('transactions')" class="tab-btn flex items-center justify-between">
+          <span>💳 Transactions</span>
+          <span id="badge-transactions" class="hidden px-2 py-0.5 text-[10px] font-bold rounded-full bg-red-600 text-white">0</span>
+        </button>
+
+        <button onclick="switchTab('images')" class="tab-btn flex items-center justify-between">
+          <span>🖼 Image Approval</span>
+          <span id="badge-images" class="hidden px-2 py-0.5 text-[10px] font-bold rounded-full bg-red-600 text-white">0</span>
+        </button>
+
+        <button onclick="switchTab('Tickets')" class="tab-btn flex items-center justify-between">
+          <span>💬 Tickets</span>
+          <span id="badge-tickets" class="hidden px-2 py-0.5 text-[10px] font-bold rounded-full bg-red-600 text-white">0</span>
+        </button>
+
+        <button onclick="logout()" class="tab-btn text-red-500 mt-6 flex items-center justify-between">
+          <span>🚪 Logout</span>
+        </button>
       </nav>
     </aside>
 
