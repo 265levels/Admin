@@ -196,12 +196,13 @@ let adminActiveTicketMessagesUnsub = null;
 let selectedAdminTicketId = null;
 
 async function enrichTicketWithAccount(ticketId, ticketData) {
-  const userId = ticketData.userId || ticketId;
+  const docId = ticketId;
+  const userId = ticketData.userId || "";
   let userName = (ticketData.userName || "").trim();
   let userEmail = (ticketData.userEmail || "").trim();
   let userPhoto = (ticketData.userPhoto || "").trim();
 
-  const cachedClient = window.clientsById && window.clientsById[userId];
+  const cachedClient = userId && window.clientsById && window.clientsById[userId];
   if (cachedClient) {
     if (!userName) userName = cachedClient.name || "";
     if (!userEmail) userEmail = cachedClient.rawEmail || cachedClient.email || "";
@@ -222,31 +223,40 @@ async function enrichTicketWithAccount(ticketId, ticketData) {
     } catch (_) {}
   }
 
+  const normalized = {
+    ...ticketData,
+    id: docId,
+    userId,
+    userName,
+    userEmail,
+    userPhoto,
+  };
+
+  if (isCourierTicket(normalized)) {
+    const header = renderTicketHeader(normalized);
+    return {
+      ...normalized,
+      userName: header.title,
+      userEmail: header.meta,
+      uidLine: header.uidLine,
+      trackingSummary: renderCourierTrackingSummary(normalized),
+    };
+  }
+
   if (!userName) {
     userName = userEmail ? userEmail.split("@")[0] : "Unnamed User";
   }
 
   return {
-    ...ticketData,
-    userId,
+    ...normalized,
     userName,
     userEmail: userEmail || "No email on file",
-    userPhoto
+    uidLine: userId ? `UID: ${userId}` : "",
+    trackingSummary: "",
   };
 }
 
-function traceTicketUserAccount(userId) {
-  if (!userId) return;
-  if (typeof openClientDetails === "function" && window.clientsById && window.clientsById[userId]) {
-    openClientDetails(userId);
-    return;
-  }
-  if (typeof switchTab === "function") {
-    switchTab("clients");
-  }
-}
-
-function loadTicketsRealtime() {  
+function loadTicketsRealtime() {
   const container = document.getElementById("tickets") || document.getElementById("Tickets");
   if (!container) return;
 
@@ -255,7 +265,7 @@ function loadTicketsRealtime() {
       <div class="mb-6 flex items-center justify-between">
         <div>
           <h2 class="text-3xl font-bold">Support Tickets</h2>
-          <p class="text-zinc-400 text-sm mt-1">Live customer chats from the website help widget</p>
+          <p class="text-zinc-400 text-sm mt-1">Live customer chats & courier shipment tracking tickets</p>
         </div>
       </div>
       <div id="tickets-workspace" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -264,7 +274,7 @@ function loadTicketsRealtime() {
         </div>
         <div id="ticket-chat-panel" class="lg:col-span-2 bg-zinc-900 border border-zinc-800 rounded-3xl p-5 flex flex-col h-[70vh]">
           <div class="flex-1 flex items-center justify-center text-zinc-500 text-sm">
-            Select a ticket on the left to start chatting in real time
+            Select a ticket on the left to view details or chat in real time
           </div>
         </div>
       </div>
@@ -274,31 +284,32 @@ function loadTicketsRealtime() {
   if (adminTicketsUnsub) adminTicketsUnsub();
 
   adminTicketsUnsub = db
-      .collection("tickets")
-      .orderBy("updatedAt", "desc")
-      .onSnapshot(
-        async (snapshot) => {
-          let unreadTicketsTotal = 0;
-          snapshot.forEach((doc) => {
-            const data = doc.data() || {};
-            unreadTicketsTotal += Number(data.unreadForAdmin || 0);
-          });
-          setSectionNotifBadge("tickets", unreadTicketsTotal);
-  
-          const listEl = document.getElementById("tickets-list");
-          if (!listEl) return;
-  
-          if (snapshot.empty) {
-            listEl.innerHTML = `<p class="text-zinc-500 text-sm p-4">No support tickets yet.</p>`;
-            return;
-          }
-          
+    .collection("tickets")
+    .orderBy("updatedAt", "desc")
+    .onSnapshot(
+      async (snapshot) => {
+        let unreadTicketsTotal = 0;
+        snapshot.forEach((doc) => {
+          const data = doc.data() || {};
+          unreadTicketsTotal += Number(data.unreadForAdmin || 0);
+        });
+        setSectionNotifBadge("tickets", unreadTicketsTotal);
+
+        const listEl = document.getElementById("tickets-list");
+        if (!listEl) return;
+
+        if (snapshot.empty) {
+          listEl.innerHTML = `<p class="text-zinc-500 text-sm p-4">No support tickets yet.</p>`;
+          return;
+        }
+
         const resolvedTickets = await Promise.all(
           snapshot.docs.map((doc) => enrichTicketWithAccount(doc.id, doc.data() || {}))
         );
 
         const items = resolvedTickets.map((t) => {
-          const id = t.userId || t.id;
+          const id = t.id;
+          const isCourier = isCourierTicket(t);
           const isSelected = selectedAdminTicketId === id;
           const unread = Number(t.unreadForAdmin || 0);
           const status = t.status || "open";
@@ -314,6 +325,11 @@ function loadTicketsRealtime() {
                 <strong class="font-bold text-sm text-white truncate">${escapeHtml(t.userName)}</strong>
                 <div class="flex items-center gap-1.5 shrink-0">
                   ${
+                    isCourier
+                      ? `<span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-amber-500/15 text-amber-300">TRACKING</span>`
+                      : ""
+                  }
+                  ${
                     unread > 0
                       ? `<span class="px-2 py-0.5 text-[10px] font-black rounded-full bg-red-600 text-white">${unread}</span>`
                       : ""
@@ -326,7 +342,11 @@ function loadTicketsRealtime() {
                 </div>
               </div>
               <p class="text-xs text-zinc-400 truncate mt-1">${escapeHtml(t.userEmail)}</p>
-              <p class="text-[10px] text-zinc-500 font-mono truncate mt-0.5">UID: ${escapeHtml(id)}</p>
+              ${
+                t.uidLine
+                  ? `<p class="text-[10px] text-zinc-500 font-mono truncate mt-0.5">${escapeHtml(t.uidLine)}</p>`
+                  : ""
+              }
               <p class="text-xs text-zinc-300 truncate mt-1.5">${escapeHtml(t.lastMessage || "")}</p>
             </button>
           `;
@@ -349,6 +369,7 @@ async function selectAdminTicket(ticketId) {
   const ticketDoc = await db.collection("tickets").doc(ticketId).get();
   const rawTicket = ticketDoc.exists ? ticketDoc.data() || {} : {};
   const t = await enrichTicketWithAccount(ticketId, rawTicket);
+  const isCourier = isCourierTicket(t);
   const isClosed = (t.status || "open") === "closed";
 
   await db.collection("tickets").doc(ticketId).set({ unreadForAdmin: 0 }, { merge: true });
@@ -358,13 +379,22 @@ async function selectAdminTicket(ticketId) {
       <div>
         <h3 class="font-bold text-base text-white">${escapeHtml(t.userName)}</h3>
         <p class="text-xs text-zinc-400">${escapeHtml(t.userEmail)}</p>
-        <p class="text-[10px] text-zinc-500 font-mono mt-0.5">UID: ${escapeHtml(t.userId)}</p>
+        ${t.uidLine ? `<p class="text-[10px] text-zinc-500 font-mono mt-0.5">${escapeHtml(t.uidLine)}</p>` : ""}
+        ${
+          t.trackingSummary
+            ? `<p class="text-xs text-amber-300 mt-1.5">${escapeHtml(t.trackingSummary)}</p>`
+            : ""
+        }
       </div>
       <div class="flex items-center gap-2">
-        <button type="button" onclick="traceTicketUserAccount('${escapeHtml(t.userId)}')"
-                class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-white">
-          View Account
-        </button>
+        ${
+          t.userId
+            ? `<button type="button" onclick="traceTicketUserAccount('${escapeHtml(t.userId)}')"
+                       class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-white">
+                 View Account
+               </button>`
+            : ""
+        }
         <button type="button" onclick="toggleAdminTicketStatus('${escapeHtml(ticketId)}', '${isClosed ? "open" : "closed"}')"
                 class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${
                   isClosed
@@ -383,7 +413,7 @@ async function selectAdminTicket(ticketId) {
     <form onsubmit="sendAdminTicketReply(event, '${escapeHtml(ticketId)}')"
           class="pt-3 border-t border-zinc-800 flex items-center gap-2">
       <input id="admin-ticket-reply-input" type="text" autocomplete="off"
-             placeholder="Write a reply to the customer..."
+             placeholder="${isCourier ? "Add an internal tracking note or reply..." : "Write a reply to the customer..."}"
              class="flex-1 bg-zinc-950 border border-zinc-800 focus:border-red-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none">
       <button type="submit"
               class="bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-xl text-sm transition">
@@ -404,7 +434,15 @@ async function selectAdminTicket(ticketId) {
       if (!msgBox) return;
 
       if (snap.empty) {
-        msgBox.innerHTML = `<p class="text-zinc-500 text-xs text-center py-6">No messages in this ticket yet.</p>`;
+        const fallback =
+          t.lastMessage ||
+          (Array.isArray(t.messages) && t.messages.length ? t.messages[t.messages.length - 1].text : "");
+        msgBox.innerHTML = fallback
+          ? `<div class="bg-zinc-950/80 border border-zinc-800 rounded-2xl p-4 text-zinc-200">
+               <p class="text-[10px] uppercase tracking-wider text-amber-400 font-bold mb-1">Latest Event</p>
+               <p>${escapeHtml(fallback)}</p>
+             </div>`
+          : `<p class="text-zinc-500 text-xs text-center py-6">No messages in this ticket yet.</p>`;
         return;
       }
 
