@@ -2,7 +2,7 @@
 // LEVELS ADMIN - admin.js
 // ======================
 
-//Adding notification badges
+// Adding notification badges
 function setSectionNotifBadge(sectionKey, count) {
   const badge = document.getElementById(`badge-${sectionKey}`);
   if (!badge) return;
@@ -14,6 +14,25 @@ function setSectionNotifBadge(sectionKey, count) {
   } else {
     badge.textContent = "0";
     badge.classList.add("hidden");
+  }
+}
+
+let pendingProductCount = 0;
+let pendingShipmentCount = 0;
+
+function syncImageApprovalBadge() {
+  const total = Number(pendingProductCount || 0) + Number(pendingShipmentCount || 0);
+
+  setSectionNotifBadge("images", total);
+
+  const counter = document.getElementById("counter-pending-images");
+  if (counter) {
+    counter.textContent = String(total);
+  }
+
+  const indexLabel = document.getElementById("image-approval-index");
+  if (indexLabel) {
+    indexLabel.textContent = String(total);
   }
 }
 
@@ -1179,135 +1198,178 @@ function loadImagesRealtime() {
       const queueContainer = document.getElementById("image-queue");
       const counter = document.getElementById("counter-pending-images");
 
-      if (counter) counter.innerText = snapshot.size;
-      setSectionNotifBadge("images", snapshot.size);
+      pendingProductCount = snapshot.size;
+      if (counter) counter.innerText = pendingProductCount + pendingShipmentCount;
+      syncImageApprovalBadge();
+
       if (!queueContainer) return;
-      queueContainer.innerHTML = "";
+
+      // Ensure a dedicated slot for listing cards so shipment inspection cards aren't wiped
+      let productsSlot = document.getElementById("product-approval-list");
+      if (!productsSlot) {
+        productsSlot = document.createElement("div");
+        productsSlot.id = "product-approval-list";
+        productsSlot.className = "space-y-6";
+        queueContainer.prepend(productsSlot);
+      }
 
       if (snapshot.empty) {
-        queueContainer.innerHTML = `
-          <div class="text-center py-20 bg-zinc-900/50 rounded-3xl border border-dashed border-zinc-800">
-            <p class="text-zinc-500">No images pending approval.</p>
+        productsSlot.innerHTML = `
+          <div class="text-center py-12 bg-zinc-900/50 rounded-3xl border border-dashed border-zinc-800">
+            <p class="text-zinc-500">No product listing images pending approval.</p>
           </div>`;
         return;
       }
 
-      snapshot.forEach((doc) => {
-        const product = doc.data();
-        const productId = doc.id;
-        const images = product.images || [];
-        // This prepares the image array to be passed safely into the HTML
-        const imagesJson = JSON.stringify(images).replace(/"/g, "&quot;");
+      const cardsHtml = snapshot.docs
+        .map((doc) => {
+          const product = doc.data();
+          const productId = doc.id;
+          const images = product.images || [];
+          const imagesJson = JSON.stringify(images).replace(/"/g, "&quot;");
 
-        const card = `
-          <div class="bg-zinc-900 border border-zinc-800 rounded-3xl overflow-hidden flex flex-col md:flex-row gap-6 p-6 hover:border-zinc-700 transition-colors group">
-            <div class="w-full md:w-64 h-64 flex-shrink-0 relative cursor-zoom-in overflow-hidden rounded-2xl"
-                 onclick="openAdminSlideshow(${imagesJson})">
-              <img src="${images[0] || "placeholder.jpg"}"
-                   class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" alt="Product">
-              <div class="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                <span class="bg-white/10 backdrop-blur-md px-4 py-2 rounded-full text-xs font-bold border border-white/20">VIEW ${images.length} PHOTOS</span>
-              </div>
-            </div>
-
-            <div class="flex-1 flex flex-col justify-between">
-              <div>
-                <div class="flex justify-between items-start mb-2">
-                  <h3 class="text-xl font-bold text-white">${escapeHtml(product.title || "")}</h3>
-                  <span class="bg-red-500/10 text-red-500 text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-widest">Pending</span>
-                </div>
-                <p class="text-zinc-400 text-sm line-clamp-2 mb-4">${escapeHtml(product.description || "")}</p>
-
-                <div class="grid grid-cols-2 gap-4 text-xs">
-                  <div class="bg-zinc-950/50 p-3 rounded-xl border border-zinc-800">
-                    <p class="text-zinc-500 uppercase font-bold text-[9px]">Price</p>
-                    <p class="text-white font-mono text-sm">MWK ${Number(product.price || 0).toLocaleString()}</p>
-                  </div>
-                  <div class="bg-zinc-950/50 p-3 rounded-xl border border-zinc-800">
-                    <p class="text-zinc-500 uppercase font-bold text-[9px]">Seller</p>
-                    <p class="text-white text-sm">${escapeHtml(product.sellerName || "Anonymous")}</p>
-                  </div>
+          return `
+            <div data-product-card="${escapeHtml(productId)}"
+                 class="bg-zinc-900 border border-zinc-800 rounded-3xl overflow-hidden flex flex-col md:flex-row gap-6 p-6 hover:border-zinc-700 transition-colors group">
+              <div class="w-full md:w-64 h-64 flex-shrink-0 relative cursor-zoom-in overflow-hidden rounded-2xl"
+                   onclick="openAdminSlideshow(${imagesJson})">
+                <img src="${images[0] || "placeholder.jpg"}"
+                     class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" alt="Product">
+                <div class="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                  <span class="bg-white/10 backdrop-blur-md px-4 py-2 rounded-full text-xs font-bold border border-white/20">VIEW ${images.length} PHOTOS</span>
                 </div>
               </div>
 
-              <div class="flex gap-3 mt-6">
-                <button onclick="processApproval('${productId}', 'approved', '${product.sellerId || ""}')"
-                        class="flex-1 bg-white text-black font-bold py-3 rounded-xl hover:bg-green-500 hover:text-white transition-all active:scale-95">
-                  Approve
-                </button>
+              <div class="flex-1 flex flex-col justify-between">
+                <div>
+                  <div class="flex justify-between items-start mb-2">
+                    <h3 class="text-xl font-bold text-white">${escapeHtml(product.title || "")}</h3>
+                    <span class="bg-red-500/10 text-red-500 text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-widest">Pending</span>
+                  </div>
+                  <p class="text-zinc-400 text-sm line-clamp-2 mb-4">${escapeHtml(product.description || "")}</p>
 
-                <button onclick="processApproval('${productId}', 'rejected', '${product.sellerId || ""}')"
-                        class="px-6 bg-zinc-800 text-zinc-400 font-bold py-3 rounded-xl hover:bg-red-600 hover:text-white transition-all">
-                  Reject
-                </button>
-              </div>
+                  <div class="grid grid-cols-2 gap-4 text-xs">
+                    <div class="bg-zinc-950/50 p-3 rounded-xl border border-zinc-800">
+                      <p class="text-zinc-500 uppercase font-bold text-[9px]">Price</p>
+                      <p class="text-white font-mono text-sm">MWK ${Number(product.price || 0).toLocaleString()}</p>
+                    </div>
+                    <div class="bg-zinc-950/50 p-3 rounded-xl border border-zinc-800">
+                      <p class="text-zinc-500 uppercase font-bold text-[9px]">Seller</p>
+                      <p class="text-white text-sm">${escapeHtml(product.sellerName || "Anonymous")}</p>
+                    </div>
+                  </div>
+                </div>
 
-              <div class="mt-3">
-                <input id="approval-msg-${productId}"
-                       type="text"
-                       placeholder="Write message to client (reason for approval or rejection)..."
-                       class="w-full bg-zinc-950 border border-zinc-800 focus:border-red-600 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-600 outline-none">
+                <div class="flex gap-3 mt-6">
+                  <button onclick="processApproval('${productId}', 'approved', '${product.sellerId || ""}')"
+                          class="flex-1 bg-white text-black font-bold py-3 rounded-xl hover:bg-green-500 hover:text-white transition-all active:scale-95">
+                    Approve
+                  </button>
+
+                  <button onclick="processApproval('${productId}', 'rejected', '${product.sellerId || ""}')"
+                          class="px-6 bg-zinc-800 text-zinc-400 font-bold py-3 rounded-xl hover:bg-red-600 hover:text-white transition-all">
+                    Reject
+                  </button>
+                </div>
+
+                <div class="mt-3">
+                  <input id="approval-msg-${productId}"
+                         type="text"
+                         placeholder="Write message to client (reason for approval or rejection)..."
+                         class="w-full bg-zinc-950 border border-zinc-800 focus:border-red-600 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-600 outline-none">
+                </div>
               </div>
             </div>
-          </div>
-        `;
-        queueContainer.innerHTML += card;
-      });
+          `;
+        })
+        .join("");
+
+      productsSlot.innerHTML = cardsHtml;
     });
 }
-
 function loadShipmentInspectionsRealtime() {
   db.collection("shipments")
     .where("status", "==", "inspection")
-    .onSnapshot((snapshot) => {
-      const container = document.getElementById("shipment-inspection-queue")
-        || document.getElementById("image-queue");
-      if (!container) return;
+    .onSnapshot(
+      (snapshot) => {
+        const pendingDocs = snapshot.docs.filter((doc) => {
+          const s = doc.data() || {};
+          const isPending = !s.approvalStatus || s.approvalStatus === "pending";
+          const photos = Array.isArray(s.inspectionPhotos) ? s.inspectionPhotos : [];
+          return isPending && photos.length > 0;
+        });
 
-      // Remove previous shipment cards before re-rendering
-      container.querySelectorAll("[data-shipment-card]").forEach((el) => el.remove());
+        pendingShipmentCount = pendingDocs.length;
+        syncImageApprovalBadge();
 
-      snapshot.forEach((doc) => {
-        const s = doc.data() || {};
-        if (s.approvalStatus && s.approvalStatus !== "pending") return;
+        const container =
+          document.getElementById("shipment-inspection-queue") ||
+          document.getElementById("image-queue");
+        if (!container) return;
 
-        const photos = Array.isArray(s.inspectionPhotos) ? s.inspectionPhotos : [];
-        if (photos.length === 0) return;
+        // Only remove previous shipment cards so #product-approval-list stays intact
+        container
+          .querySelectorAll("[data-shipment-card]")
+          .forEach((el) => el.remove());
 
-        const photosJson = JSON.stringify(photos).replace(/"/g, "&quot;");
-        const card = document.createElement("div");
-        card.setAttribute("data-shipment-card", doc.id);
-        card.className = "bg-zinc-900 border border-amber-500/40 rounded-3xl p-6 flex flex-col md:flex-row gap-6";
+        // Render in reverse so prepending preserves Firestore order
+        [...pendingDocs].reverse().forEach((doc, idxFromEnd) => {
+          const s = doc.data() || {};
+          const photos = Array.isArray(s.inspectionPhotos) ? s.inspectionPhotos : [];
+          const queueNumber = pendingDocs.length - idxFromEnd;
+          const photosJson = JSON.stringify(photos).replace(/"/g, "&quot;");
 
-        card.innerHTML = `
-          <div class="w-full md:w-64 h-64 shrink-0 overflow-hidden rounded-2xl cursor-zoom-in"
-               onclick="openAdminSlideshow(${photosJson})">
-            <img src="${photos[0]}" class="w-full h-full object-cover" alt="Inspection photo">
-          </div>
-          <div class="flex-1 flex flex-col justify-between">
-            <div>
-              <div class="flex justify-between items-start mb-2">
-                <h3 class="text-xl font-bold text-white">Courier Inspection: ${escapeHtml(s.transitCode || doc.id)}</h3>
-                <span class="bg-amber-500/15 text-amber-400 text-xs font-bold px-2.5 py-1 rounded-full uppercase">Pending Inspection</span>
+          const card = document.createElement("div");
+          card.setAttribute("data-shipment-card", doc.id);
+          card.className =
+            "bg-zinc-900 border border-amber-500/40 rounded-3xl p-6 flex flex-col md:flex-row gap-6";
+
+          card.innerHTML = `
+            <div class="w-full md:w-64 h-64 shrink-0 overflow-hidden rounded-2xl cursor-zoom-in"
+                 onclick="openAdminSlideshow(${photosJson})">
+              <img src="${escapeHtml(photos[0])}" class="w-full h-full object-cover" alt="Inspection photo">
+            </div>
+            <div class="flex-1 flex flex-col justify-between">
+              <div>
+                <div class="flex justify-between items-start gap-2 mb-2">
+                  <h3 class="text-xl font-bold text-white">
+                    Courier Inspection: ${escapeHtml(s.transitCode || doc.id)}
+                  </h3>
+                  <span class="bg-amber-500/15 text-amber-400 text-xs font-bold px-2.5 py-1 rounded-full uppercase">
+                    Pending #${queueNumber} of ${pendingDocs.length}
+                  </span>
+                </div>
+                <p class="text-zinc-400 text-sm mb-3">
+                  ${escapeHtml(s.productTitle || "Shipment")} • ${photos.length} photos
+                </p>
+                <p class="text-xs text-zinc-500">
+                  Origin: ${escapeHtml(s.origin || "N/A")} → Depot: ${escapeHtml(s.destinationDepot || s.destinationCity || "N/A")}
+                </p>
               </div>
-              <p class="text-zinc-400 text-sm mb-3">${escapeHtml(s.productTitle || "Shipment")} • ${photos.length} photos</p>
-              <p class="text-xs text-zinc-500">Origin: ${escapeHtml(s.origin || "N/A")} → Depot: ${escapeHtml(s.destinationDepot || s.destinationCity || "N/A")}</p>
+              <div class="flex gap-3 mt-5">
+                <button type="button"
+                        onclick="processShipmentInspection('${escapeHtml(doc.id)}', 'approved')"
+                        class="flex-1 bg-emerald-500 text-black font-bold py-3 rounded-xl">
+                  Approve Inspection
+                </button>
+                <button type="button"
+                        onclick="processShipmentInspection('${escapeHtml(doc.id)}', 'rejected')"
+                        class="px-6 bg-zinc-800 text-red-400 font-bold py-3 rounded-xl">
+                  Reject
+                </button>
+              </div>
             </div>
-            <div class="flex gap-3 mt-5">
-              <button onclick="processShipmentInspection('${doc.id}', 'approved')"
-                      class="flex-1 bg-emerald-500 text-black font-bold py-3 rounded-xl">
-                Approve Inspection
-              </button>
-              <button onclick="processShipmentInspection('${doc.id}', 'rejected')"
-                      class="px-6 bg-zinc-800 text-red-400 font-bold py-3 rounded-xl">
-                Reject
-              </button>
-            </div>
-          </div>
-        `;
-        container.prepend(card);
-      });
-    });
+          `;
+          container.prepend(card);
+        });
+      },
+      (err) => {
+        console.error("Shipment inspections snapshot error:", err);
+        if (typeof showToast === "function") {
+          showToast("Failed to load shipment inspections: " + err.message, "error");
+        }
+      }
+    );
 }
 
 async function processShipmentInspection(shipmentId, decision) {
