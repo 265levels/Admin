@@ -124,6 +124,7 @@ function startDashboard(role) {
   updateOverviewStats();
   loadTransactionsRealtime();
   loadTicketsRealtime();
+  loadShipmentInspectionsRealtime()
 
   if (role === "superadmin") {
     // superadmin-specific features
@@ -1127,19 +1128,6 @@ auth.onAuthStateChanged(async (user) => {
   }
 });
 
-// --- Dashboard Initialization ---
-/*function startDashboard(role) {
-  // Always attach listeners when dashboard starts
-  loadImagesRealtime();
-  loadClientsRealtime();
-  updateOverviewStats();
-  loadTransactionsRealtime();
-
-  // Optional: role-based logic
-  if (role === "superadmin") {
-    // superadmin-specific features
-  }
-}*/
 
 // --- Tab Navigation ---
 function switchTab(tabId) {
@@ -1266,6 +1254,85 @@ function loadImagesRealtime() {
         queueContainer.innerHTML += card;
       });
     });
+}
+
+function loadShipmentInspectionsRealtime() {
+  db.collection("shipments")
+    .where("status", "==", "inspection")
+    .onSnapshot((snapshot) => {
+      const container = document.getElementById("shipment-inspection-queue")
+        || document.getElementById("image-queue");
+      if (!container) return;
+
+      // Remove previous shipment cards before re-rendering
+      container.querySelectorAll("[data-shipment-card]").forEach((el) => el.remove());
+
+      snapshot.forEach((doc) => {
+        const s = doc.data() || {};
+        if (s.approvalStatus && s.approvalStatus !== "pending") return;
+
+        const photos = Array.isArray(s.inspectionPhotos) ? s.inspectionPhotos : [];
+        if (photos.length === 0) return;
+
+        const photosJson = JSON.stringify(photos).replace(/"/g, "&quot;");
+        const card = document.createElement("div");
+        card.setAttribute("data-shipment-card", doc.id);
+        card.className = "bg-zinc-900 border border-amber-500/40 rounded-3xl p-6 flex flex-col md:flex-row gap-6";
+
+        card.innerHTML = `
+          <div class="w-full md:w-64 h-64 shrink-0 overflow-hidden rounded-2xl cursor-zoom-in"
+               onclick="openAdminSlideshow(${photosJson})">
+            <img src="${photos[0]}" class="w-full h-full object-cover" alt="Inspection photo">
+          </div>
+          <div class="flex-1 flex flex-col justify-between">
+            <div>
+              <div class="flex justify-between items-start mb-2">
+                <h3 class="text-xl font-bold text-white">Courier Inspection: ${escapeHtml(s.transitCode || doc.id)}</h3>
+                <span class="bg-amber-500/15 text-amber-400 text-xs font-bold px-2.5 py-1 rounded-full uppercase">Pending Inspection</span>
+              </div>
+              <p class="text-zinc-400 text-sm mb-3">${escapeHtml(s.productTitle || "Shipment")} • ${photos.length} photos</p>
+              <p class="text-xs text-zinc-500">Origin: ${escapeHtml(s.origin || "N/A")} → Depot: ${escapeHtml(s.destinationDepot || s.destinationCity || "N/A")}</p>
+            </div>
+            <div class="flex gap-3 mt-5">
+              <button onclick="processShipmentInspection('${doc.id}', 'approved')"
+                      class="flex-1 bg-emerald-500 text-black font-bold py-3 rounded-xl">
+                Approve Inspection
+              </button>
+              <button onclick="processShipmentInspection('${doc.id}', 'rejected')"
+                      class="px-6 bg-zinc-800 text-red-400 font-bold py-3 rounded-xl">
+                Reject
+              </button>
+            </div>
+          </div>
+        `;
+        container.prepend(card);
+      });
+    });
+}
+
+async function processShipmentInspection(shipmentId, decision) {
+  const ref = db.collection("shipments").doc(shipmentId);
+  const snap = await ref.get();
+  const data = snap.data() || {};
+
+  await ref.update({
+    approvalStatus: decision, // "approved" or "rejected"
+    approvedAt: firebase.firestore.FieldValue.serverTimestamp(),
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+  });
+
+  if (data.sellerId) {
+    await db.collection("messages").add({
+      recipientId: data.sellerId,
+      content: `Inspection for ${data.transitCode || shipmentId} was ${decision}.`,
+      status: "unread",
+      timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  if (typeof showToast === "function") {
+    showToast(`Shipment inspection ${decision}`);
+  }
 }
 
 async function processApproval(id, decision, sellerId = "") {
