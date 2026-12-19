@@ -1287,6 +1287,7 @@ function loadImagesRealtime() {
       productsSlot.innerHTML = cardsHtml;
     });
 }
+
 function loadShipmentInspectionsRealtime() {
   db.collection("shipments")
     .where("status", "==", "inspection")
@@ -1318,6 +1319,7 @@ function loadShipmentInspectionsRealtime() {
           const photos = Array.isArray(s.inspectionPhotos) ? s.inspectionPhotos : [];
           const queueNumber = pendingDocs.length - idxFromEnd;
           const photosJson = JSON.stringify(photos).replace(/"/g, "&quot;");
+          const safeDocId = escapeHtml(doc.id);
 
           const card = document.createElement("div");
           card.setAttribute("data-shipment-card", doc.id);
@@ -1345,15 +1347,20 @@ function loadShipmentInspectionsRealtime() {
                 <p class="text-xs text-zinc-500">
                   Origin: ${escapeHtml(s.origin || "N/A")} → Depot: ${escapeHtml(s.destinationDepot || s.destinationCity || "N/A")}
                 </p>
+
+                <input id="inspection-reason-${safeDocId}"
+                       type="text"
+                       placeholder="Required if rejecting (e.g. blurry back photo, retake inspection)..."
+                       class="w-full bg-zinc-950 border border-zinc-800 focus:border-red-500 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 outline-none mt-4">
               </div>
               <div class="flex gap-3 mt-5">
                 <button type="button"
-                        onclick="processShipmentInspection('${escapeHtml(doc.id)}', 'approved')"
+                        onclick="processShipmentInspection('${safeDocId}', 'approved')"
                         class="flex-1 bg-emerald-500 text-black font-bold py-3 rounded-xl">
                   Approve Inspection
                 </button>
                 <button type="button"
-                        onclick="processShipmentInspection('${escapeHtml(doc.id)}', 'rejected')"
+                        onclick="processShipmentInspection('${safeDocId}', 'rejected')"
                         class="px-6 bg-zinc-800 text-red-400 font-bold py-3 rounded-xl">
                   Reject
                 </button>
@@ -1373,27 +1380,60 @@ function loadShipmentInspectionsRealtime() {
 }
 
 async function processShipmentInspection(shipmentId, decision) {
-  const ref = db.collection("shipments").doc(shipmentId);
-  const snap = await ref.get();
-  const data = snap.data() || {};
+  try {
+    const reasonEl = document.getElementById(`inspection-reason-${shipmentId}`);
+    const reason = reasonEl ? reasonEl.value.trim() : "";
 
-  await ref.update({
-    approvalStatus: decision, // "approved" or "rejected"
-    approvedAt: firebase.firestore.FieldValue.serverTimestamp(),
-    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-  });
+    if (decision === "rejected" && !reason) {
+      showToast("Please enter a reason before rejecting the inspection.", "error");
+      if (reasonEl) reasonEl.focus();
+      return;
+    }
 
-  if (data.sellerId) {
-    await db.collection("messages").add({
-      recipientId: data.sellerId,
-      content: `Inspection for ${data.transitCode || shipmentId} was ${decision}.`,
-      status: "unread",
-      timestamp: firebase.firestore.FieldValue.serverTimestamp(),
-    });
-  }
+    const ref = db.collection("shipments").doc(shipmentId);
+    const snap = await ref.get();
+    const data = snap.data() || {};
 
-  if (typeof showToast === "function") {
-    showToast(`Shipment inspection ${decision}`);
+    const updatePayload = {
+      approvalStatus: decision,
+      reviewedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+    };
+    if (decision === "rejected") {
+      updatePayload.rejectionReason = reason;
+    } else if (reason) {
+      updatePayload.approvalNote = reason;
+    }
+
+    await ref.update(updatePayload);
+
+    if (data.sellerId) {
+      const code = data.transitCode || shipmentId;
+      const content =
+        decision === "rejected"
+          ? `Inspection for ${code} was rejected. Reason: ${reason}`
+          : reason
+            ? `Inspection for ${code} was approved. Note: ${reason}`
+            : `Inspection for ${code} was approved.`;
+
+      await db.collection("messages").add({
+        senderId: auth.currentUser ? auth.currentUser.uid : "admin",
+        recipientId: data.sellerId,
+        shipmentId,
+        transitCode: data.transitCode || null,
+        type: `shipment_inspection_${decision}`,
+        content,
+        status: "unread",
+        timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    if (reasonEl) reasonEl.value = "";
+    logActivity("Shipment Inspection", `${shipmentId} -> ${decision}`);
+    showToast(`Inspection ${decision}`, "success");
+  } catch (err) {
+    console.error("processShipmentInspection error:", err);
+    showToast("Could not update inspection: " + err.message, "error");
   }
 }
 
@@ -1401,6 +1441,12 @@ async function processApproval(id, decision, sellerId = "") {
   try {
     const msgInput = document.getElementById(`approval-msg-${id}`);
     const note = msgInput ? msgInput.value.trim() : "";
+
+    if (decision === "rejected" && !note) {
+      showToast("Please enter a reason before rejecting.", "error");
+      if (msgInput) msgInput.focus();
+      return;
+    }
 
     let updateData = {
       status: decision,
@@ -1411,8 +1457,10 @@ async function processApproval(id, decision, sellerId = "") {
     if (decision === "approved") {
       tCode = generateTransitCode();
       updateData.transitCode = tCode;
+      if (note) updateData.approvalNote = note;
       showToast(`Item is now live! Code: ${tCode}`, "success");
     } else {
+      updateData.rejectionReason = note;
       showToast("Item rejected", "success");
     }
 
