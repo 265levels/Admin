@@ -46,6 +46,46 @@ function generateTransitCode() {
   return result;
 }
 
+function isCourierTicket(t = {}) {
+  return (
+    t.category === "courier_tracking" ||
+    t.type === "in_transit" ||
+    t.type === "arrival"
+  );
+}
+
+function renderTicketHeader(t = {}) {
+  if (!isCourierTicket(t)) {
+    return {
+      title: t.customerName || "Unnamed User",
+      meta: t.customerEmail || "No email on file",
+      uidLine: t.userId ? `UID: ${t.userId}` : "",
+    };
+  }
+  const code = t.transitCode || t.shipmentId || "SHIPMENT";
+  const eventLabel = (t.type || "tracking").replace("_", " ").toUpperCase();
+  return {
+    title: `${code} · ${eventLabel}`,
+    meta: t.productTitle || "Shipment Ticket",
+    uidLine: `Shipment: ${t.shipmentId || "N/A"} • Depot: ${t.destinationDepot || t.destinationCity || "N/A"}`,
+  };
+}
+
+function renderCourierTrackingSummary(t = {}) {
+  if (!isCourierTicket(t)) return "";
+  const route = [t.origin, t.destinationDepot || t.destinationCity]
+    .filter(Boolean)
+    .join(" → ");
+  return [
+    route ? `Route: ${route}` : null,
+    t.courierName ? `Courier: ${t.courierName}` : null,
+    t.buyerName ? `Buyer: ${t.buyerName}` : null,
+    t.buyerPhone ? `Phone: ${t.buyerPhone}` : null,
+  ]
+    .filter(Boolean)
+    .join(" • ");
+}
+
 // --- Firebase Configuration ---
 const firebaseConfig = {
   apiKey: "AIzaSyCPUBkJzJhLUVD0qXMg2_tyvsZ9ZxtfWuc",
