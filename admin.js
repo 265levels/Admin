@@ -1368,7 +1368,7 @@ function loadImagesRealtime() {
 
 function loadShipmentInspectionsRealtime() {
   db.collection("shipments")
-    .where("status", "==", "inspection")
+    .where("status", "in", ["waiting_to_be_shipped", "inspection", "dropped_off"])
     .onSnapshot(
       (snapshot) => {
         const pendingDocs = snapshot.docs.filter((doc) => {
